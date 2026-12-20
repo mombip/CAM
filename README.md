@@ -253,14 +253,15 @@ python scripts/validate_cam.py
 ## Visual Memory Structure & Graph Navigator (`scripts/cam_ui.py`)
 
 CAM includes a zero-dependency local web service (`http://127.0.0.1:8788`) for
-browsing your `~/.cam/` knowledge vault visually in **Split**, **Canvas**, or
-**Reader** mode:
+browsing your `~/.cam/` knowledge vault visually in **Split**, **Graph**, or
+**Note** layout (with an inline **`? Guide`** and contextual **`How to use`**
+hints on every diagram):
 
-- **Collapsible Structure Tree & Faceted Multi-Tag Filtering:** Group memories
-  by **Category** (`arch-`, `dec-`, `con-`, `bug-`, `dom-`), **Project**, or
-  **Tags**, with pinned `handoff-current.md` (<60L) and `INDEX.md` (<100L),
-  instant BM25F search, `#Tags ▾` faceted quick-picker, and pinned active-filter
-  strips in both the left sidebar and right reader header.
+- **Self-Explanatory `Filter Notes` vs `Group List By` Sidebar:** Separate
+  labeled **Filter Notes** controls (`Category`, full-width `Project`, and
+  multi-tag `AND` `Tags` with type-ahead `+ Add tag` picker) decoupled from
+  **Group List By** (`[Category | Project | Tag]`), with pinned `Vault Core`
+  (`handoff-current.md` <60L and `INDEX.md` <100L) and instant BM25F search.
 - **5 Switchable D3.js Relation, Tag & Group Visualizations:**
   1. **Force (`Force` + Group Separation Physics & Draggable Convex Hulls):**
      *Disjoint force-directed layout* with group clustering & inter-group

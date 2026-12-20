@@ -65,6 +65,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     --c-bug: #f85149;
     --c-dom: #e3b341;
     --c-core: #79c0ff;
+    --c-filter: #39c5cf;
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
   }
@@ -73,14 +74,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     margin: 0; padding: 0; height: 100%; width: 100%;
     background: var(--bg-canvas); color: var(--text);
     font-family: var(--font-sans); font-size: 13px; overflow: hidden;
+    display: flex; flex-direction: column;
   }
   button, select, input {
     font-family: inherit; font-size: 12px; color: var(--text);
   }
   .topbar {
-    height: 44px; display: flex; align-items: center; justify-content: space-between;
-    padding: 0 14px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
-    gap: 12px; user-select: none;
+    min-height: 44px; display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    gap: 6px 10px; user-select: none; flex-wrap: wrap; flex-shrink: 0;
   }
   .brand {
     display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px;
@@ -93,23 +95,47 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .vault-badge {
     font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
     background: var(--bg-elev); border: 1px solid var(--border);
-    padding: 3px 8px; border-radius: 5px; max-width: 320px;
+    padding: 2px 7px; border-radius: 5px; max-width: 170px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .stats-row {
-    display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted);
+    display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); flex-wrap: wrap;
   }
   .stat-pill {
     background: var(--bg-elev); border: 1px solid var(--border);
-    padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+    padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  }
+  @media (max-width: 1140px) {
+    .vault-badge, .topbar-label { display: none; }
   }
   .stat-pill b { color: var(--text); font-weight: 600; }
   .stat-pill.filtered {
-    border-color: rgba(227, 179, 65, 0.65);
-    background: rgba(227, 179, 65, 0.12);
-    color: #f2cc60;
+    border-color: rgba(57, 197, 207, 0.65);
+    background: rgba(57, 197, 207, 0.13);
+    color: #76e3ea;
   }
   .stat-pill.filtered b { color: #ffffff; }
+  .topbar-label {
+    font-size: 11px; color: var(--text-dim); font-weight: 600; white-space: nowrap;
+  }
+  .help-wrap { position: relative; }
+  .help-popover {
+    display: none; position: absolute; top: 34px; right: 0; width: 380px; z-index: 60;
+    background: #181b22; border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 12px 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    font-size: 11.8px; line-height: 1.5; color: var(--text-muted); white-space: normal;
+  }
+  .help-popover.open { display: block; }
+  .help-popover h4 {
+    margin: 0 0 8px; font-size: 12.5px; color: var(--text);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .help-grid { display: flex; flex-direction: column; gap: 6px; }
+  .help-row b { color: var(--text); }
+  .kbd {
+    font-family: var(--font-mono); font-size: 10.3px; padding: 1px 5px;
+    border-radius: 4px; background: var(--bg-canvas); border: 1px solid var(--border-strong); color: #e6edf3;
+  }
   .view-modes {
     display: flex; align-items: center; gap: 3px;
     background: var(--bg-canvas); padding: 3px; border-radius: 6px; border: 1px solid var(--border);
@@ -130,17 +156,57 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     border-radius: 5px; padding: 3px 6px; font-size: 11.5px; color: var(--text);
   }
 
-  .workspace { display: flex; height: calc(100vh - 44px); width: 100%; }
+  .workspace { display: flex; flex: 1; min-height: 0; width: 100%; overflow: hidden; }
+
+  /* Segmented Radio Group vs Checkbox Toggles (distinct affordances) */
+  .tb-label {
+    font-size: 10.8px; font-weight: 600; color: var(--text-dim);
+    padding: 0 2px 0 3px; white-space: nowrap; user-select: none;
+  }
+  .tb-sep {
+    width: 1px; height: 18px; background: var(--border-strong); margin: 0 3px; flex-shrink: 0;
+  }
+  .seg-group {
+    display: inline-flex; align-items: center; background: var(--bg-canvas);
+    border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 1px;
+  }
+  .seg-btn {
+    border: none; background: transparent; color: var(--text-muted);
+    font-size: 11.2px; padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--text); background: var(--bg-hover); }
+  .seg-btn.active {
+    background: var(--bg-active); color: #ffffff; font-weight: 600;
+    box-shadow: inset 0 0 0 1px rgba(88, 166, 255, 0.45);
+  }
+  .chk-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg-elev); border: 1px solid var(--border);
+    padding: 3px 8px; border-radius: 5px; cursor: pointer;
+    color: var(--text-muted); font-size: 11.3px; white-space: nowrap;
+  }
+  .chk-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .chk-box {
+    width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border-strong);
+    background: var(--bg-canvas); display: inline-flex; align-items: center; justify-content: center;
+    font-size: 9.5px; font-weight: 800; color: transparent; line-height: 1; flex-shrink: 0;
+  }
+  .chk-btn.active {
+    color: var(--text); border-color: rgba(88, 166, 255, 0.5); background: rgba(31, 45, 66, 0.65);
+  }
+  .chk-btn.active .chk-box {
+    background: var(--accent); border-color: var(--accent); color: #0d1117;
+  }
 
   /* Left Sidebar */
   .sidebar {
-    width: 312px; min-width: 240px; max-width: 440px;
+    width: 326px; min-width: 255px; max-width: 430px;
     background: var(--bg-panel); border-right: 1px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
   }
   .search-box {
-    padding: 10px 10px 8px; border-bottom: 1px solid var(--border);
-    display: flex; flex-direction: column; gap: 7px;
+    padding: 9px 10px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
   }
   .search-input-wrap { position: relative; display: flex; align-items: center; }
   .search-input {
@@ -152,13 +218,46 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     position: absolute; right: 6px; background: none; border: none;
     color: var(--text-dim); cursor: pointer; font-size: 13px; display: none;
   }
-  .filter-pills { display: flex; flex-wrap: wrap; gap: 4px; }
-  .fpill {
-    font-size: 11px; padding: 2px 7px; border-radius: 999px; cursor: pointer;
-    background: var(--bg-elev); border: 1px solid var(--border); color: var(--text-muted);
-    display: inline-flex; align-items: center; gap: 4px;
+
+  /* Pinned FILTER NOTES Section */
+  .filter-section {
+    padding: 8px 10px 9px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 7px; background: rgba(17, 18, 20, 0.35);
+    flex-shrink: 0;
   }
-  .fpill.active { border-color: var(--accent); color: #fff; background: var(--bg-active); }
+  .filter-section.has-filters {
+    border-left: 3px solid var(--c-filter); padding-left: 8px;
+    background: rgba(57, 197, 207, 0.055);
+  }
+  .section-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .section-title {
+    font-size: 10.2px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.6px; color: var(--text-dim); user-select: none;
+  }
+  .filter-summary {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 10.8px; color: var(--text-dim);
+  }
+  .filter-summary.active { color: #76e3ea; font-weight: 600; }
+  .filter-row {
+    display: flex; align-items: flex-start; gap: 5px;
+  }
+  .filter-row.center { align-items: center; }
+  .filter-row-lbl {
+    width: 48px; flex-shrink: 0; font-size: 10.7px; color: var(--text-muted);
+    padding-top: 3px; user-select: none;
+  }
+  .filter-row.center .filter-row-lbl { padding-top: 0; }
+  .filter-pills { display: flex; flex-wrap: nowrap; gap: 2px; flex: 1; }
+  .fpill {
+    font-size: 10.2px; padding: 2px 4.2px; border-radius: 999px; cursor: pointer;
+    background: var(--bg-elev); border: 1px solid var(--border); color: var(--text-muted);
+    display: inline-flex; align-items: center; gap: 2.5px; white-space: nowrap;
+  }
+  .fpill .dot { width: 5.5px; height: 5.5px; }
+  .fpill:hover { border-color: var(--border-strong); color: var(--text); }
+  .fpill.active { border-color: var(--c-filter); color: #fff; background: rgba(57, 197, 207, 0.18); font-weight: 600; }
   .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .dot-arch { background: var(--c-arch); }
   .dot-dec  { background: var(--c-dec); }
@@ -167,99 +266,99 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .dot-dom  { background: var(--c-dom); }
   .dot-core { background: var(--c-core); }
 
-  .tree-controls {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 10px; border-bottom: 1px solid var(--border); gap: 5px; flex-wrap: wrap;
-  }
-  .group-tabs { display: flex; gap: 3px; flex-shrink: 0; }
-  .gtab {
-    font-size: 11px; padding: 2px 6px; border-radius: 4px; cursor: pointer;
-    background: transparent; border: 1px solid transparent; color: var(--text-muted);
-    white-space: nowrap;
-  }
-  .gtab.active { background: var(--bg-elev); border-color: var(--border-strong); color: var(--text); }
-  .gtab.has-tag-filter { color: #79c0ff; border-color: rgba(88, 166, 255, 0.45); }
   .proj-select {
-    background: var(--bg-canvas); border: 1px solid var(--border);
-    border-radius: 4px; padding: 2px 4px; font-size: 11px; max-width: 92px;
+    flex: 1; width: 100%; background: var(--bg-canvas); border: 1px solid var(--border);
+    border-radius: 5px; padding: 4px 7px; font-size: 11.3px; color: var(--text);
   }
-  .tag-drawer-btn {
-    font-family: var(--font-mono); font-size: 10.8px; padding: 2px 6px; border-radius: 4px;
-    cursor: pointer; background: var(--bg-canvas); border: 1px solid var(--border); color: var(--text-muted);
+  .proj-select.active {
+    border-color: var(--c-filter); background: rgba(57, 197, 207, 0.12); color: #fff; font-weight: 600;
+  }
+  .selected-tags-wrap {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1; min-width: 0;
+  }
+  .add-tag-btn {
+    font-size: 10.8px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+    background: var(--bg-elev); border: 1px dashed var(--border-strong); color: var(--text-muted);
     white-space: nowrap;
   }
-  .tag-drawer-btn:hover { border-color: var(--accent); color: var(--text); }
-  .tag-drawer-btn.active {
-    background: var(--bg-active); border-color: var(--accent); color: #fff; font-weight: 600;
+  .add-tag-btn:hover, .add-tag-btn.open {
+    border-style: solid; border-color: var(--accent); color: var(--text); background: var(--bg-hover);
   }
   .tag-drawer {
     display: none; flex-direction: column; gap: 6px;
-    padding: 7px 10px; border-bottom: 1px solid var(--border);
-    background: #14161b; max-height: 165px; overflow-y: auto; flex-shrink: 0;
+    padding: 7px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: #13151a; max-height: 175px; flex-shrink: 0;
   }
   .tag-drawer.open { display: flex; }
-  .tag-drawer-hdr {
-    display: flex; align-items: center; justify-content: space-between;
-    font-size: 10.5px; color: var(--text-muted);
+  .tag-search-input {
+    width: 100%; background: var(--bg-canvas); border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 7px; font-size: 11px; color: var(--text); outline: none;
   }
-  .tag-drawer-cloud { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tag-search-input:focus { border-color: var(--accent); }
+  .tag-drawer-cloud {
+    display: flex; flex-wrap: wrap; gap: 4px; overflow-y: auto; max-height: 115px;
+  }
 
-  /* Pinned Active Filter Strip (Left Sidebar & Right Reader Header) */
+  /* GROUP LIST BY Bar */
+  .tree-controls {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px; border-bottom: 1px solid var(--border); gap: 6px; flex-shrink: 0;
+  }
+
+  /* Pinned Active Filter Strip (Right Reader Header) */
   .filter-strip {
     display: none; flex-wrap: wrap; align-items: center; gap: 5px;
-    border-left: 3px solid var(--c-dom);
-    background: rgba(227, 179, 65, 0.08);
+    border-left: 3px solid var(--c-filter);
+    background: rgba(57, 197, 207, 0.08);
     flex-shrink: 0;
   }
   .filter-strip.visible { display: flex; }
-  .sidebar .filter-strip {
-    padding: 6px 9px; border-bottom: 1px solid var(--border);
-  }
   .reader-header .filter-strip {
     padding: 5px 9px; border-radius: 5px;
-    border: 1px solid rgba(227, 179, 65, 0.32); border-left-width: 3px;
+    border: 1px solid rgba(57, 197, 207, 0.35); border-left-width: 3px;
   }
   .filter-strip-label {
     font-size: 10.5px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.4px; color: var(--c-dom); margin-right: 2px; white-space: nowrap;
+    letter-spacing: 0.4px; color: #76e3ea; margin-right: 2px; white-space: nowrap;
   }
   .active-filter-chip {
     font-family: var(--font-mono); font-size: 10.8px; font-weight: 600;
     padding: 2px 7px; border-radius: 999px; cursor: pointer;
-    background: rgba(88, 166, 255, 0.22); border: 1px solid var(--accent); color: #ffffff;
+    background: rgba(57, 197, 207, 0.18); border: 1px solid var(--c-filter); color: #ffffff;
     display: inline-flex; align-items: center; gap: 4px; line-height: 1.3;
   }
   .active-filter-chip:hover {
     background: rgba(248, 81, 73, 0.22); border-color: var(--c-bug);
   }
   .active-filter-chip.lacking {
-    border-style: dashed; opacity: 0.78;
+    border-style: dashed; opacity: 0.76;
   }
-  .active-filter-chip .chip-x { font-size: 10px; opacity: 0.82; }
+  .active-filter-chip .chip-x { font-size: 10px; opacity: 0.85; }
   .outside-filter-badge {
-    font-size: 10.3px; font-weight: 600; color: var(--c-dom);
-    background: rgba(227, 179, 65, 0.14); border: 1px solid rgba(227, 179, 65, 0.4);
+    font-size: 10.3px; font-weight: 600; color: #76e3ea;
+    background: rgba(57, 197, 207, 0.13); border: 1px solid rgba(57, 197, 207, 0.4);
     padding: 1px 6px; border-radius: 999px; white-space: nowrap;
   }
   .filter-clear-btn {
-    margin-left: auto; font-size: 10.5px; padding: 1px 7px; border-radius: 4px;
+    font-size: 10.5px; padding: 1px 7px; border-radius: 4px;
     cursor: pointer; background: var(--bg-elev); border: 1px solid var(--border-strong);
     color: var(--text-muted); white-space: nowrap;
   }
+  .filter-strip .filter-clear-btn { margin-left: auto; }
   .filter-clear-btn:hover { color: #fff; border-color: var(--c-bug); background: rgba(248, 81, 73, 0.16); }
 
   .tree-group.tag-selected > .tree-group-hdr {
-    background: rgba(88, 166, 255, 0.14); color: #ffffff;
-    border: 1px solid rgba(88, 166, 255, 0.4);
+    background: rgba(57, 197, 207, 0.13); color: #ffffff;
+    border: 1px solid rgba(57, 197, 207, 0.42);
   }
   .tree-tag-btn {
     font-family: var(--font-mono); font-size: 10px; padding: 1px 6px; border-radius: 999px;
     border: 1px solid var(--border); background: var(--bg-canvas); color: var(--text-muted);
     cursor: pointer; flex-shrink: 0;
   }
-  .tree-tag-btn:hover { border-color: var(--accent); color: #fff; }
+  .tree-tag-btn:hover { border-color: var(--c-filter); color: #fff; }
   .tree-tag-btn.active {
-    background: rgba(88, 166, 255, 0.25); border-color: var(--accent); color: #fff; font-weight: 700;
+    background: rgba(57, 197, 207, 0.24); border-color: var(--c-filter); color: #fff; font-weight: 700;
   }
 
   .tree-scroll { flex: 1; overflow-y: auto; padding: 6px 6px 16px; }
@@ -303,7 +402,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .graph-pane {
     flex: 1.25; position: relative;
     background: radial-gradient(circle at center, #151820 0%, #101114 100%);
-    overflow: hidden; display: flex; flex-direction: column; min-width: 320px;
+    overflow: hidden; display: flex; flex-direction: column; min-width: 270px;
   }
   .graph-pane.hidden, .reader-pane.hidden { display: none; }
   .graph-toolbar {
@@ -326,11 +425,19 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   .graph-legend {
     position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 10;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-    background: rgba(24, 26, 31, 0.88); backdrop-filter: blur(6px);
-    padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+    background: rgba(24, 26, 31, 0.91); backdrop-filter: blur(6px);
+    padding: 7px 11px; border-radius: 7px; border: 1px solid var(--border);
     font-size: 11px; color: var(--text-muted); pointer-events: auto; width: fit-content; max-width: calc(100% - 20px);
   }
+  .legend-hint {
+    font-size: 11px; color: #c9d1d9; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .legend-hint-tag {
+    font-size: 9.8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+    color: var(--accent); background: rgba(88, 166, 255, 0.14); padding: 1px 5px; border-radius: 4px;
+  }
+  .legend-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
   .legend-item { display: inline-flex; align-items: center; gap: 5px; }
   .legend-line { width: 18px; height: 0; border-top: 2px solid #a371f7; display: inline-block; }
   .legend-line.wiki { border-top: 2px dashed #8b949e; }
@@ -352,17 +459,20 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   /* Right Reader Pane */
   .reader-pane {
-    flex: 1; min-width: 320px; background: var(--bg-panel);
+    flex: 1; min-width: 265px; background: var(--bg-panel);
     border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden;
   }
   .reader-header {
-    padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
-    background: var(--bg-elev); display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 14px 9px; border-bottom: 1px solid var(--border);
+    background: var(--bg-elev); display: flex; flex-direction: column; gap: 7px;
   }
-  .reader-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .reader-top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .crumb {
-    font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted);
-    display: flex; align-items: center; gap: 6px; overflow: hidden;
+    font-family: var(--font-mono); font-size: 11.3px; color: var(--text-muted);
+    display: flex; align-items: center; gap: 5px; overflow: hidden; min-width: 0; flex: 1;
+  }
+  .crumb b {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
   }
   .cat-badge {
     font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
@@ -374,20 +484,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     border-radius: 999px; overflow: hidden; border: 1px solid var(--border);
   }
   .budget-fill { height: 100%; background: var(--c-con); transition: width 0.2s; }
-  .props-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .props-bar { display: flex; flex-direction: column; gap: 5px; }
+  .props-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .props-row-lbl {
+    font-size: 10.5px; font-weight: 600; color: var(--text-dim); width: 38px; flex-shrink: 0;
+  }
   .tag-chip, .src-chip {
     font-family: var(--font-mono); font-size: 10.8px; padding: 2px 8px;
     border-radius: 999px; cursor: pointer;
     background: var(--bg-canvas); border: 1px solid var(--border); color: var(--text-muted);
     display: inline-flex; align-items: center; gap: 4px; line-height: 1.35;
   }
-  .tag-chip:hover { border-color: var(--accent); color: var(--text); background: var(--bg-hover); }
+  .tag-chip:hover { border-color: var(--c-filter); color: var(--text); background: var(--bg-hover); }
   .tag-chip.active {
-    background: rgba(88, 166, 255, 0.24);
-    border-color: var(--accent);
+    background: rgba(57, 197, 207, 0.22);
+    border-color: var(--c-filter);
     color: #ffffff;
     font-weight: 700;
-    box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.36);
+    box-shadow: 0 0 0 1px rgba(57, 197, 207, 0.35);
   }
   .tag-chip .tag-cnt { font-size: 9.8px; color: var(--text-dim); }
   .tag-chip.active .tag-cnt { color: #cfe8ff; }
@@ -482,19 +596,35 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <span class="vault-badge" id="vaultPathBadge" title="Active CAM vault">~/.cam</span>
   </div>
   <div class="stats-row" id="statsRow">
-    <span class="stat-pill"><b id="statNotes">0</b> notes</span>
-    <span class="stat-pill"><b id="statLinks">0</b> links</span>
-    <span class="stat-pill"><b id="statTags">0</b> tags</span>
-    <span class="stat-pill"><b id="statProjects">0</b> projects</span>
-    <span class="stat-pill" id="statGit">git: —</span>
+    <span class="stat-pill" title="Matching notes / Total notes in vault"><b id="statNotes">0</b> notes</span>
+    <span class="stat-pill" title="Links between visible notes / Total links"><b id="statLinks">0</b> links</span>
+    <span class="stat-pill" title="Tags on visible notes / Total tags"><b id="statTags">0</b> tags</span>
+    <span class="stat-pill" title="Distinct projects in vault"><b id="statProjects">0</b> projects</span>
+    <span class="stat-pill" id="statGit" title="Vault Git branch (* = uncommitted local changes)">git: —</span>
   </div>
   <div style="display:flex;align-items:center;gap:8px;">
+    <span class="topbar-label">Layout:</span>
     <div class="view-modes">
-      <button class="btn" data-view="graph" onclick="setViewMode('graph')">Canvas</button>
-      <button class="btn active" data-view="split" onclick="setViewMode('split')">Split</button>
-      <button class="btn" data-view="reader" onclick="setViewMode('reader')">Reader</button>
+      <button class="btn" data-view="graph" onclick="setViewMode('graph')" title="Graph diagram only (hide note reader)">Graph</button>
+      <button class="btn active" data-view="split" onclick="setViewMode('split')" title="Split view: Graph + Note reader side by side">Split</button>
+      <button class="btn" data-view="reader" onclick="setViewMode('reader')" title="Note reader only (hide graph)">Note</button>
     </div>
-    <button class="btn" onclick="reloadVault()" title="Refresh from disk">↻ Refresh</button>
+    <div class="help-wrap">
+      <button type="button" class="btn" id="btnHelp" data-action="toggle-help" title="How to use CAM Memory Navigator">? Guide</button>
+      <div class="help-popover" id="helpPopover">
+        <h4>
+          <span>Quick Guide — CAM Memory Navigator</span>
+          <button type="button" class="btn" style="padding:1px 6px;font-size:11px;" data-action="toggle-help">✕</button>
+        </h4>
+        <div class="help-grid">
+          <div class="help-row"><b>1. Filter Notes (Left top):</b> Narrow which notes appear across both the list and diagram by <b>Category</b>, <b>Project</b>, <b>Tags</b>, or <b>Search</b>.</div>
+          <div class="help-row"><b>2. Group List By (Left middle):</b> Choose how folders in the left list are organized (<i>Category</i>, <i>Project</i>, or <i>Tag</i>) without changing your filters.</div>
+          <div class="help-row"><b>3. Center Diagram Controls:</b> Joined pill groups choose 1 option (e.g. <i>Cluster by</i>); <span class="kbd">☑</span> buttons toggle visual layers on/off.</div>
+          <div class="help-row"><b>4. Tag Shortcuts:</b> Click any <span class="kbd">#tag</span> to add an AND filter · <span class="kbd">Alt</span>+Click for single tag · <span class="kbd">Esc</span> clears search/filters.</div>
+        </div>
+      </div>
+    </div>
+    <button class="btn" onclick="reloadVault()" title="Reload notes from disk">↻ Refresh</button>
   </div>
 </header>
 
@@ -504,34 +634,55 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="search-box">
       <div class="search-input-wrap">
         <input id="searchInput" class="search-input" type="text"
-               placeholder="Search memory (BM25F + tags + IDs)..." autocomplete="off"/>
-        <button id="searchClear" class="search-clear" onclick="clearSearch()" title="Clear">✕</button>
-      </div>
-      <div class="filter-pills" id="prefixPills">
-        <button class="fpill active" data-prefix="">All</button>
-        <button class="fpill" data-prefix="arch"><span class="dot dot-arch"></span>arch</button>
-        <button class="fpill" data-prefix="dec"><span class="dot dot-dec"></span>dec</button>
-        <button class="fpill" data-prefix="con"><span class="dot dot-con"></span>con</button>
-        <button class="fpill" data-prefix="bug"><span class="dot dot-bug"></span>bug</button>
-        <button class="fpill" data-prefix="dom"><span class="dot dot-dom"></span>dom</button>
+               placeholder="Search notes, tags, or IDs..." autocomplete="off"/>
+        <button id="searchClear" class="search-clear" onclick="clearSearch()" title="Clear search text (Esc)">✕</button>
       </div>
     </div>
-    <div class="tree-controls">
-      <div class="group-tabs">
-        <button class="gtab active" data-group="category" onclick="setGroupBy('category')">Category</button>
-        <button class="gtab" data-group="project" onclick="setGroupBy('project')">Project</button>
-        <button class="gtab" id="gtabTag" data-group="tag" onclick="setGroupBy('tag')">Tags</button>
+
+    <!-- SECTION 1: FILTER NOTES -->
+    <div class="filter-section" id="filterSection">
+      <div class="section-hdr">
+        <span class="section-title" title="Narrow which notes are shown in the list and diagram">Filter Notes</span>
+        <span class="filter-summary" id="filterHeaderSummary">All shown</span>
       </div>
-      <div style="display:flex;align-items:center;gap:4px;min-width:0;">
-        <button type="button" id="btnTagDrawer" class="tag-drawer-btn" data-action="toggle-tag-drawer"
-                title="Browse & toggle #tag filters">#Tags ▾</button>
-        <select id="projectSelect" class="proj-select" onchange="onProjectChange()">
+      <div class="filter-row">
+        <span class="filter-row-lbl" title="Filter by note prefix category">Category</span>
+        <div class="filter-pills" id="prefixPills">
+          <button class="fpill active" data-prefix="" title="Show all note categories">All</button>
+          <button class="fpill" data-prefix="arch" title="Filter: Architecture & system design (arch-)"><span class="dot dot-arch"></span>arch</button>
+          <button class="fpill" data-prefix="dec" title="Filter: Architectural decisions (dec-)"><span class="dot dot-dec"></span>dec</button>
+          <button class="fpill" data-prefix="con" title="Filter: Conventions & standards (con-)"><span class="dot dot-con"></span>con</button>
+          <button class="fpill" data-prefix="bug" title="Filter: Bugs, root causes & fixes (bug-)"><span class="dot dot-bug"></span>bug</button>
+          <button class="fpill" data-prefix="dom" title="Filter: Domain logic & protocols (dom-)"><span class="dot dot-dom"></span>dom</button>
+        </div>
+      </div>
+      <div class="filter-row center">
+        <span class="filter-row-lbl" title="Filter notes by repository / project">Project</span>
+        <select id="projectSelect" class="proj-select" onchange="onProjectChange()" title="Show notes for a specific project">
           <option value="">All projects</option>
         </select>
       </div>
+      <div class="filter-row">
+        <span class="filter-row-lbl" title="Filter notes that have ALL selected #tags">Tags</span>
+        <div class="selected-tags-wrap" id="leftSelectedTags"></div>
+      </div>
+      <div id="tagDrawer" class="tag-drawer">
+        <input id="tagSearchInput" class="tag-search-input" type="text"
+               placeholder="Type to find a #tag (Enter to add)..." autocomplete="off"/>
+        <div id="tagDrawerCloud" class="tag-drawer-cloud"></div>
+      </div>
     </div>
-    <div id="leftFilterStrip" class="filter-strip" aria-live="polite"></div>
-    <div id="tagDrawer" class="tag-drawer"></div>
+
+    <!-- SECTION 2: GROUP LIST BY -->
+    <div class="tree-controls">
+      <span class="section-title" title="Change how folders in the note list below are organized">Group List By</span>
+      <div class="seg-group" id="treeGroupTabs">
+        <button class="seg-btn active" data-group="category" onclick="setGroupBy('category')" title="Organize folders by note Category (arch, dec, con, bug, dom)">Category</button>
+        <button class="seg-btn" data-group="project" onclick="setGroupBy('project')" title="Organize folders by Project">Project</button>
+        <button class="seg-btn" id="gtabTag" data-group="tag" onclick="setGroupBy('tag')" title="Organize folders by #Tag">Tag</button>
+      </div>
+    </div>
+
     <div class="tree-scroll" id="treeContainer"></div>
   </aside>
 
@@ -540,11 +691,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="graph-toolbar">
       <!-- D3 Visualization Mode Switcher -->
       <div class="graph-toolbar-group" id="vizModeTabs">
-        <button class="viz-tab active" data-viz="force" onclick="setVizMode('force')" title="D3 Disjoint Force-Directed Graph + Curved Arcs + Convex Hulls">Force</button>
-        <button class="viz-tab" data-viz="bundle" onclick="setVizMode('bundle')" title="D3 Hierarchical Edge Bundling (Radial Ring by Project/Category)">Edge Bundle</button>
-        <button class="viz-tab" data-viz="pack" onclick="setVizMode('pack')" title="D3 Zoomable Circle Packing (Nested Groups & Tag Bubbles)">Circle Pack</button>
-        <button class="viz-tab" data-viz="alluvial" onclick="setVizMode('alluvial')" title="D3 Alluvial / Sankey Flow (Projects ⇄ Notes ⇄ #Tags)">Tag Flow</button>
-        <button class="viz-tab" data-viz="matrix" onclick="setVizMode('matrix')" title="D3 Adjacency & Shared-Tag Co-Occurrence Matrix">Matrix</button>
+        <button class="viz-tab active" data-viz="force" onclick="setVizMode('force')" title="How notes link to each other (clustered into groups)">Force Graph</button>
+        <button class="viz-tab" data-viz="bundle" onclick="setVizMode('bundle')" title="Which groups link to which around a radial ring">Edge Bundle</button>
+        <button class="viz-tab" data-viz="pack" onclick="setVizMode('pack')" title="How big each group or #tag cluster is (zoomable bubbles)">Circle Pack</button>
+        <button class="viz-tab" data-viz="alluvial" onclick="setVizMode('alluvial')" title="How Projects fan out into Notes and #Tags">Tag Flow</button>
+        <button class="viz-tab" data-viz="matrix" onclick="setVizMode('matrix')" title="Grid showing who links to whom and shared #tags">Matrix</button>
       </div>
 
       <!-- Mode-Specific Controls -->
@@ -561,14 +712,17 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="reader-header">
       <div class="reader-top-row">
         <div class="crumb" id="readerCrumb">Select a note</div>
-        <div style="display:flex;gap:5px;">
-          <button class="btn" id="btnRawToggle" onclick="toggleRaw()">Raw MD</button>
-          <button class="btn" onclick="copyCurrentNote()">Copy</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div class="seg-group" title="Switch between formatted Markdown and raw YAML+Markdown source">
+            <button type="button" class="seg-btn active" id="btnViewRendered" onclick="setRawMode(false)">Rendered</button>
+            <button type="button" class="seg-btn" id="btnViewRaw" onclick="setRawMode(true)">Raw MD</button>
+          </div>
+          <button class="btn" onclick="copyCurrentNote()" title="Copy full Markdown note to clipboard">Copy</button>
         </div>
       </div>
       <div class="budget-row">
-        <span id="readerLineText">0 / 80 lines</span>
-        <div class="budget-bar"><div class="budget-fill" id="readerBudgetFill" style="width:0%"></div></div>
+        <span id="readerLineText" title="CAM atomic notes stay under 80 lines for low token usage">Length: 0 / 80 lines</span>
+        <div class="budget-bar" title="Line budget usage"><div class="budget-fill" id="readerBudgetFill" style="width:0%"></div></div>
         <span id="readerUpdated" style="margin-left:auto;"></span>
       </div>
       <div id="rightFilterStrip" class="filter-strip" aria-live="polite"></div>
@@ -620,7 +774,10 @@ const state = {
   filterProject: "",
   selectedTags: new Set(), // normalized lowercase tag keys (AND drill-down)
   tagLabels: new Map(),    // normalized lowercase key -> canonical display tag
+  collapsedGroups: new Set(), // persisted collapsed tree folders
   tagDrawerOpen: false,
+  tagSearchQuery: "",
+  helpOpen: false,
   hashInitialized: false,
   searchQuery: "",
   searchHits: null,
@@ -728,6 +885,10 @@ function readFilterHash() {
   if (["arch", "dec", "con", "bug", "dom"].includes(pfx)) state.filterPrefix = pfx;
   const proj = params.get("project") || "";
   if (proj) state.filterProject = proj;
+  const repeated = params.getAll("tag");
+  if (repeated.length) {
+    repeated.map(normTag).filter(Boolean).forEach(k => state.selectedTags.add(k));
+  }
   const tagsParam = params.get("tags") || "";
   if (tagsParam) {
     tagsParam.split(",").map(normTag).filter(Boolean).forEach(k => state.selectedTags.add(k));
@@ -739,7 +900,12 @@ function writeFilterHash() {
   if (state.filterPrefix) params.set("prefix", state.filterPrefix);
   if (state.filterProject) params.set("project", state.filterProject);
   if (state.selectedTags.size) {
-    params.set("tags", Array.from(state.selectedTags).map(displayTag).join(","));
+    const dispList = Array.from(state.selectedTags).map(displayTag);
+    if (dispList.some(t => t.includes(","))) {
+      dispList.forEach(t => params.append("tag", t));
+    } else {
+      params.set("tags", dispList.join(","));
+    }
   }
   const next = params.toString();
   const target = next ? `#${next}` : (window.location.pathname + window.location.search);
@@ -805,6 +971,8 @@ async function reloadVault(keepSelection = true) {
 }
 
 let searchTimer = null;
+let searchSeq = 0;
+
 document.getElementById("searchInput").addEventListener("input", (e) => {
   const q = e.target.value.trim();
   document.getElementById("searchClear").style.display = q ? "block" : "none";
@@ -812,33 +980,74 @@ document.getElementById("searchInput").addEventListener("input", (e) => {
   searchTimer = setTimeout(() => runSearch(q), 130);
 });
 document.getElementById("searchInput").addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    if (e.target.value) {
-      e.stopPropagation();
-      clearSearch();
-    } else if (hasActiveFilters()) {
-      e.stopPropagation();
-      clearAllFilters();
-    }
+  if (e.key === "Escape" && e.target.value) {
+    e.stopPropagation();
+    clearSearch();
   }
 });
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (document.activeElement === document.getElementById("searchInput") && state.searchQuery) return;
-  if (state.tagDrawerOpen) {
+  if (state.helpOpen) {
+    state.helpOpen = false;
+    syncHelpPopover();
+  } else if (state.tagDrawerOpen) {
     state.tagDrawerOpen = false;
+    state.tagSearchQuery = "";
     onFiltersChanged(true);
+  } else if (state.searchQuery || document.getElementById("searchInput").value) {
+    clearSearch();
   } else if (hasActiveFilters()) {
     clearAllFilters();
   }
 });
 
+document.getElementById("tagSearchInput").addEventListener("input", (e) => {
+  state.tagSearchQuery = e.target.value.trim();
+  renderTagDrawerCloud();
+});
+document.getElementById("tagSearchInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (!e.target.value.trim()) return;
+    const firstBtn = document.querySelector("#tagDrawerCloud button[data-tag]");
+    if (firstBtn && firstBtn.dataset.tag) {
+      state.tagSearchQuery = "";
+      e.target.value = "";
+      toggleTagFilter(firstBtn.dataset.tag, e.altKey);
+    }
+  } else if (e.key === "Backspace" && !e.target.value && state.selectedTags.size) {
+    const arr = Array.from(state.selectedTags);
+    state.selectedTags.delete(arr[arr.length - 1]);
+    onFiltersChanged();
+  } else if (e.key === "Escape") {
+    e.stopPropagation();
+    if (e.target.value) {
+      e.target.value = "";
+      state.tagSearchQuery = "";
+      renderTagDrawerCloud();
+    } else {
+      state.tagDrawerOpen = false;
+      onFiltersChanged(true);
+    }
+  }
+});
+
+function syncHelpPopover() {
+  const pop = document.getElementById("helpPopover");
+  const btn = document.getElementById("btnHelp");
+  if (pop) pop.classList.toggle("open", state.helpOpen);
+  if (btn) btn.classList.toggle("active", state.helpOpen);
+}
+
 async function runSearch(q) {
+  const reqSeq = ++searchSeq;
   state.searchQuery = q;
   if (!q) {
     state.searchHits = null;
     updateTopbarStats();
+    renderLeftFilterPanel();
+    renderFilterStrips();
     renderTree();
     renderVisualization(true);
     return;
@@ -846,6 +1055,7 @@ async function runSearch(q) {
   const params = new URLSearchParams({ q });
   const res = await fetch("/api/search?" + params.toString());
   const data = await res.json();
+  if (reqSeq !== searchSeq) return;
   const map = new Map();
   (data.hits || []).forEach(h => map.set(h.id, h.why));
   const low = q.toLowerCase();
@@ -857,16 +1067,23 @@ async function runSearch(q) {
   });
   state.searchHits = map;
   updateTopbarStats();
+  renderLeftFilterPanel();
+  renderFilterStrips();
   renderTree();
   renderVisualization(true);
 }
 
 function clearSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  ++searchSeq;
   document.getElementById("searchInput").value = "";
   document.getElementById("searchClear").style.display = "none";
   state.searchQuery = "";
   state.searchHits = null;
   updateTopbarStats();
+  renderLeftFilterPanel();
+  renderFilterStrips();
   renderTree();
   renderVisualization(true);
 }
@@ -874,10 +1091,18 @@ function clearSearch() {
 /* -------------------- UNIFIED FILTERS, STRIPS, TAG DRAWER & TREE -------------------- */
 
 document.addEventListener("click", (e) => {
+  if (state.helpOpen && !e.target.closest(".help-wrap")) {
+    state.helpOpen = false;
+    syncHelpPopover();
+  }
   const actEl = e.target.closest("[data-action]");
   if (!actEl) return;
   const action = actEl.dataset.action;
-  if (action === "toggle-tag") {
+  if (action === "toggle-help") {
+    e.stopPropagation();
+    state.helpOpen = !state.helpOpen;
+    syncHelpPopover();
+  } else if (action === "toggle-tag") {
     e.stopPropagation();
     toggleTagFilter(actEl.dataset.tag || "", e.altKey);
   } else if (action === "remove-tag") {
@@ -895,13 +1120,31 @@ document.addEventListener("click", (e) => {
     e.stopPropagation();
     state.filterProject = "";
     onFiltersChanged();
+  } else if (action === "clear-search") {
+    e.stopPropagation();
+    clearSearch();
   } else if (action === "clear-filters") {
     e.stopPropagation();
     clearAllFilters();
+  } else if (action === "toggle-group") {
+    const gk = actEl.dataset.groupKey || "";
+    if (!gk) return;
+    const grpEl = actEl.closest(".tree-group");
+    if (state.collapsedGroups.has(gk)) {
+      state.collapsedGroups.delete(gk);
+      grpEl?.classList.remove("collapsed");
+    } else {
+      state.collapsedGroups.add(gk);
+      grpEl?.classList.add("collapsed");
+    }
   } else if (action === "toggle-tag-drawer") {
     e.stopPropagation();
     state.tagDrawerOpen = !state.tagDrawerOpen;
+    if (!state.tagDrawerOpen) state.tagSearchQuery = "";
     onFiltersChanged(true);
+    if (state.tagDrawerOpen) {
+      setTimeout(() => document.getElementById("tagSearchInput")?.focus(), 20);
+    }
   }
 });
 
@@ -920,14 +1163,10 @@ function onProjectChange() {
 
 function setGroupBy(mode) {
   state.groupBy = mode;
-  document.querySelectorAll(".gtab").forEach(b =>
+  document.querySelectorAll("#treeGroupTabs .seg-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.group === mode)
   );
   renderTree();
-  const mapped = mode === "project" ? "project" : (mode === "tag" ? "tag" : "prefix");
-  if (state.vizMode === "force" && state.colorMode !== mapped) {
-    setColorMode(mapped, false);
-  }
 }
 
 function toggleTagFilter(rawTag, exclusive = false) {
@@ -955,9 +1194,18 @@ function filterByTag(tag, exclusive = false) {
 }
 
 function clearAllFilters() {
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  ++searchSeq;
   state.filterPrefix = "";
   state.filterProject = "";
   state.selectedTags.clear();
+  if (state.searchQuery || document.getElementById("searchInput").value) {
+    document.getElementById("searchInput").value = "";
+    document.getElementById("searchClear").style.display = "none";
+    state.searchQuery = "";
+    state.searchHits = null;
+  }
   onFiltersChanged();
 }
 
@@ -974,92 +1222,94 @@ function updateTopbarStats() {
   if (!state.vault) return;
   const totalNotes = (state.vault.nodes || []).length;
   const totalLinks = (state.vault.links || []).length;
-  const totalTags = (state.vault.tags || []).length;
+  const totalTags = state.tagLabels.size || (state.vault.tags || []).length;
   const visNodes = visibleNodes();
   const visIds = new Set(visNodes.map(n => n.id));
   const visLinks = (state.vault.links || []).filter(l => visIds.has(l.source) && visIds.has(l.target)).length;
+  const visTagSet = new Set();
+  visNodes.forEach(n => (n.tags || []).forEach(t => {
+    const k = normTag(t);
+    if (k) visTagSet.add(k);
+  }));
   const narrowed = hasActiveFilters() || Boolean(state.searchHits);
 
   const notesEl = document.getElementById("statNotes");
   const linksEl = document.getElementById("statLinks");
   const tagsEl  = document.getElementById("statTags");
 
-  notesEl.textContent = narrowed ? `${visNodes.length} / ${totalNotes}` : `${totalNotes}`;
-  linksEl.textContent = narrowed ? `${visLinks} / ${totalLinks}` : `${totalLinks}`;
-  tagsEl.textContent  = state.selectedTags.size
-    ? `${state.selectedTags.size} / ${totalTags}`
-    : `${totalTags}`;
+  notesEl.textContent = narrowed ? `${visNodes.length}/${totalNotes}` : `${totalNotes}`;
+  linksEl.textContent = narrowed ? `${visLinks}/${totalLinks}` : `${totalLinks}`;
+  tagsEl.textContent  = narrowed ? `${visTagSet.size}/${totalTags}` : `${totalTags}`;
 
   notesEl.parentElement.classList.toggle("filtered", narrowed);
   linksEl.parentElement.classList.toggle("filtered", narrowed);
-  tagsEl.parentElement.classList.toggle("filtered", state.selectedTags.size > 0);
+  tagsEl.parentElement.classList.toggle("filtered", narrowed);
 }
 
-function buildFilterStripHtml(isRightPane) {
-  if (!hasActiveFilters() || !state.vault) return "";
+function buildRightFilterStripHtml() {
+  const narrowed = hasActiveFilters() || Boolean(state.searchHits);
+  if (!narrowed || !state.vault) return "";
   const totalNotes = (state.vault.nodes || []).length;
-  const matchCount = filteredBaseNodes().length;
-  const cur = isRightPane ? state.currentNote : null;
+  const visNodes = visibleNodes();
+  const matchCount = visNodes.length;
+  const cur = state.currentNote;
   const curTags = new Set(((cur && cur.tags) || []).map(normTag));
   const curIsNote = Boolean(cur && state.nodesById[cur.id]);
-  const curMatches = curIsNote ? noteMatchesAllFilters(state.nodesById[cur.id]) : false;
+  const curMatches = Boolean(curIsNote && visNodes.some(n => n.id === cur.id));
 
   const chips = [];
-  if (state.filterPrefix) {
+  if (state.searchQuery) {
     chips.push(
-      `<button type="button" class="active-filter-chip" data-action="clear-prefix" title="Remove category filter '${escAttr(state.filterPrefix)}'">` +
-      `<span>cat:${escHtml(state.filterPrefix)}</span><span class="chip-x">✕</span></button>`
+      `<button type="button" class="active-filter-chip" data-action="clear-search" title="Clear search query">` +
+      `<span>Search: "${escHtml(state.searchQuery)}"</span><span class="chip-x">✕</span></button>`
+    );
+  }
+  if (state.filterPrefix) {
+    const fullLbl = PREFIX_LABELS[state.filterPrefix] || state.filterPrefix;
+    chips.push(
+      `<button type="button" class="active-filter-chip" data-action="clear-prefix" title="Remove Category filter '${escAttr(fullLbl)}'">` +
+      `<span>Category: ${escHtml(state.filterPrefix)}</span><span class="chip-x">✕</span></button>`
     );
   }
   if (state.filterProject) {
     chips.push(
-      `<button type="button" class="active-filter-chip" data-action="clear-project" title="Remove project filter '${escAttr(state.filterProject)}'">` +
-      `<span>proj:${escHtml(state.filterProject)}</span><span class="chip-x">✕</span></button>`
+      `<button type="button" class="active-filter-chip" data-action="clear-project" title="Remove Project filter '${escAttr(state.filterProject)}'">` +
+      `<span>Project: ${escHtml(state.filterProject)}</span><span class="chip-x">✕</span></button>`
     );
   }
   for (const k of state.selectedTags) {
     const disp = displayTag(k);
-    const lacks = Boolean(isRightPane && cur && !curTags.has(k));
+    const lacks = Boolean(cur && !curTags.has(k));
     const title = lacks
-      ? `Active filter #${disp} (not on open note) — click to remove`
-      : `Active filter #${disp} — click to remove`;
+      ? `Active tag filter #${disp} (not on open note) — click to remove`
+      : `Active tag filter #${disp} — click to remove`;
     chips.push(
       `<button type="button" class="active-filter-chip ${lacks ? 'lacking' : ''}" data-action="remove-tag" data-tag="${escAttr(k)}" title="${escAttr(title)}">` +
       `<span>✓ #${escHtml(disp)}</span><span class="chip-x">✕</span></button>`
     );
   }
 
-  const outsideHtml = (isRightPane && cur && !curMatches)
+  const outsideHtml = (cur && !curMatches)
     ? `<span class="outside-filter-badge" title="Currently open file does not match all active filters">${curIsNote ? "Note outside filter" : "Core file (unfiltered)"}</span>`
     : "";
   const clearLabel = chips.length > 1 ? "Clear all" : "Clear";
-  return `<span class="filter-strip-label">Filter (${matchCount}/${totalNotes}):</span>` +
+  return `<span class="filter-strip-label">Active filter (${matchCount}/${totalNotes}):</span>` +
     chips.join("") +
     outsideHtml +
-    `<button type="button" class="filter-clear-btn" data-action="clear-filters" title="Clear all active filters (Esc)">${clearLabel}</button>`;
+    `<button type="button" class="filter-clear-btn" data-action="clear-filters" title="Clear all active filters & search (Esc)">${clearLabel}</button>`;
 }
 
 function renderFilterStrips() {
-  const active = hasActiveFilters();
-  const leftEl = document.getElementById("leftFilterStrip");
+  const active = hasActiveFilters() || Boolean(state.searchHits);
   const rightEl = document.getElementById("rightFilterStrip");
-  if (leftEl) {
-    leftEl.classList.toggle("visible", active);
-    leftEl.innerHTML = active ? buildFilterStripHtml(false) : "";
-  }
   if (rightEl) {
     rightEl.classList.toggle("visible", active);
-    rightEl.innerHTML = active ? buildFilterStripHtml(true) : "";
+    rightEl.innerHTML = active ? buildRightFilterStripHtml() : "";
   }
 }
 
 function computeFacetedTagCounts() {
-  // Count tag occurrences across notes matching current prefix+project+selectedTags (AND drill-down)
-  const pool = (state.vault?.nodes || []).filter(n => {
-    if (state.filterPrefix && n.prefix !== state.filterPrefix) return false;
-    if (state.filterProject && n.project !== state.filterProject) return false;
-    return noteMatchesSelectedTags(n);
-  });
+  const pool = visibleNodes();
   const counts = new Map();
   pool.forEach(n => {
     const seen = new Set();
@@ -1070,67 +1320,90 @@ function computeFacetedTagCounts() {
       counts.set(k, (counts.get(k) || 0) + 1);
     });
   });
-  // Ensure every selected tag appears even if count dropped to 0
   for (const k of state.selectedTags) {
     if (!counts.has(k)) counts.set(k, 0);
   }
   return counts;
 }
 
-function renderTagDrawer() {
-  const drawer = document.getElementById("tagDrawer");
-  const btn = document.getElementById("btnTagDrawer");
-  const gtabTag = document.getElementById("gtabTag");
-  const selCount = state.selectedTags.size;
-
-  if (gtabTag) {
-    gtabTag.textContent = selCount > 0 ? `Tags (${selCount})` : "Tags";
-    gtabTag.classList.toggle("has-tag-filter", selCount > 0);
-  }
-  if (btn) {
-    btn.textContent = selCount > 0
-      ? `#Tags (${selCount}) ${state.tagDrawerOpen ? "▴" : "▾"}`
-      : `#Tags ${state.tagDrawerOpen ? "▴" : "▾"}`;
-    btn.classList.toggle("active", state.tagDrawerOpen || selCount > 0);
-  }
-  if (!drawer) return;
-  drawer.classList.toggle("open", state.tagDrawerOpen);
-  if (!state.tagDrawerOpen || !state.vault) {
-    drawer.innerHTML = "";
-    return;
-  }
-
+function renderTagDrawerCloud() {
+  const cloud = document.getElementById("tagDrawerCloud");
+  if (!cloud || !state.tagDrawerOpen || !state.vault) return;
   const faceted = computeFacetedTagCounts();
-  const allKeys = Array.from(state.tagLabels.keys());
-  // Selected tags pinned first, then co-occurring tags (count > 0) sorted by count, then remaining tags dimmed
-  allKeys.sort((a, b) => {
-    const sa = state.selectedTags.has(a) ? 1 : 0;
-    const sb = state.selectedTags.has(b) ? 1 : 0;
-    if (sa !== sb) return sb - sa;
+  const q = normTag(state.tagSearchQuery);
+  // Show only UNSELECTED tags here (selected tags already live directly above in #leftSelectedTags!)
+  const candidates = Array.from(state.tagLabels.keys())
+    .filter(k => !state.selectedTags.has(k) && (!q || k.includes(q)));
+
+  candidates.sort((a, b) => {
     const ca = faceted.get(a) || 0;
     const cb = faceted.get(b) || 0;
     if (ca !== cb) return cb - ca;
     return a.localeCompare(b);
   });
 
-  const chipsHtml = allKeys.map(k => {
-    const active = state.selectedTags.has(k);
+  const shown = q ? candidates.slice(0, 40) : candidates.slice(0, 22);
+  if (!shown.length) {
+    cloud.innerHTML = `<span style="font-size:11px;color:var(--text-dim);padding:3px 2px;">No matching unselected tags.</span>`;
+    return;
+  }
+
+  cloud.innerHTML = shown.map(k => {
     const cnt = faceted.get(k) || 0;
     const disp = displayTag(k);
-    const dimStyle = (!active && cnt === 0) ? 'style="opacity:0.42;"' : "";
-    return `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(k)}" aria-pressed="${active}" ${dimStyle} title="${active ? 'Remove' : 'Add'} #${escAttr(disp)} filter (${cnt} matching notes; Alt+click for exclusive)">` +
-      `<span>${active ? '✓ ' : ''}#${escHtml(disp)}</span>` +
-      `<span class="tag-cnt">${cnt}</span>` +
-      `${active ? '<span style="font-size:9.5px;">✕</span>' : ''}</button>`;
+    const dimStyle = cnt === 0 ? 'style="opacity:0.4;"' : "";
+    return `<button type="button" class="tag-chip" data-action="toggle-tag" data-tag="${escAttr(k)}" ${dimStyle} title="Add #${escAttr(disp)} filter (${cnt} matching notes; Alt+click for exclusive)">` +
+      `<span>#${escHtml(disp)}</span>` +
+      `<span class="tag-cnt">${cnt}</span></button>`;
   }).join("");
+}
 
-  drawer.innerHTML = `
-    <div class="tag-drawer-hdr">
-      <span>Click tags to drill down (AND) · Alt+click for single tag</span>
-      ${selCount ? `<button type="button" class="filter-clear-btn" data-action="clear-filters">Clear (${selCount})</button>` : ""}
-    </div>
-    <div class="tag-drawer-cloud">${chipsHtml}</div>
-  `;
+function renderLeftFilterPanel() {
+  if (!state.vault) return;
+  const totalNotes = (state.vault.nodes || []).length;
+  const visCount = visibleNodes().length;
+  const narrowed = hasActiveFilters() || Boolean(state.searchHits);
+
+  const secEl = document.getElementById("filterSection");
+  if (secEl) secEl.classList.toggle("has-filters", narrowed);
+
+  const sumEl = document.getElementById("filterHeaderSummary");
+  if (sumEl) {
+    sumEl.classList.toggle("active", narrowed);
+    sumEl.innerHTML = narrowed
+      ? `<span>${visCount} of ${totalNotes} shown</span> · <button type="button" class="filter-clear-btn" data-action="clear-filters" title="Reset all filters & search (Esc)">Clear all</button>`
+      : `<span>All ${totalNotes} shown</span>`;
+  }
+
+  const projSel = document.getElementById("projectSelect");
+  if (projSel) projSel.classList.toggle("active", Boolean(state.filterProject));
+
+  const tagsWrap = document.getElementById("leftSelectedTags");
+  if (tagsWrap) {
+    const chips = [];
+    for (const k of state.selectedTags) {
+      const disp = displayTag(k);
+      chips.push(
+        `<button type="button" class="active-filter-chip" data-action="remove-tag" data-tag="${escAttr(k)}" title="Remove #${escAttr(disp)} tag filter">` +
+        `<span>✓ #${escHtml(disp)}</span><span class="chip-x">✕</span></button>`
+      );
+    }
+    const addLabel = state.tagDrawerOpen
+      ? "Done ▴"
+      : (state.selectedTags.size ? "+ Add tag" : "+ Filter by tag");
+    chips.push(
+      `<button type="button" id="btnTagDrawer" class="add-tag-btn ${state.tagDrawerOpen ? 'open' : ''}" data-action="toggle-tag-drawer" title="Pick one or more #tags to filter notes">${addLabel}</button>`
+    );
+    tagsWrap.innerHTML = chips.join("");
+  }
+
+  const drawer = document.getElementById("tagDrawer");
+  if (drawer) {
+    drawer.classList.toggle("open", state.tagDrawerOpen);
+    const inp = document.getElementById("tagSearchInput");
+    if (inp && inp.value !== state.tagSearchQuery) inp.value = state.tagSearchQuery;
+    if (state.tagDrawerOpen) renderTagDrawerCloud();
+  }
 }
 
 function onFiltersChanged(skipViz = false) {
@@ -1142,8 +1415,8 @@ function onFiltersChanged(skipViz = false) {
 
   writeFilterHash();
   updateTopbarStats();
+  renderLeftFilterPanel();
   renderFilterStrips();
-  renderTagDrawer();
   renderTree();
   if (!skipViz) renderVisualization();
   if (state.currentNote) renderCurrentNote();
@@ -1160,10 +1433,12 @@ function renderTree() {
   if (!state.vault) { box.innerHTML = ""; return; }
   let html = "";
 
+  const UNTAGGED_SENTINEL = "\0untagged";
   const specials = state.vault.special || [];
   if (specials.length) {
-    html += `<div class="tree-group">
-      <div class="tree-group-hdr" onclick="this.parentElement.classList.toggle('collapsed')">
+    const coreCollapsed = state.collapsedGroups.has("core:vault");
+    html += `<div class="tree-group ${coreCollapsed ? 'collapsed' : ''}">
+      <div class="tree-group-hdr" data-action="toggle-group" data-group-key="core:vault">
         <span class="tree-group-left"><span class="caret">▼</span><span class="dot dot-core"></span>Vault Core</span>
         <span class="tree-count" title="Always pinned regardless of note filters">${specials.length}</span>
       </div>
@@ -1198,13 +1473,17 @@ function renderTree() {
     });
   } else {
     nodes.forEach(n => {
-      const tags = (n.tags && n.tags.length) ? n.tags : ["untagged"];
+      const rawTags = (n.tags || []).map(normTag).filter(Boolean);
+      if (!rawTags.length) {
+        if (!groups.has(UNTAGGED_SENTINEL)) groups.set(UNTAGGED_SENTINEL, []);
+        groups.get(UNTAGGED_SENTINEL).push(n);
+        return;
+      }
       const seenNorm = new Set();
-      tags.forEach(t => {
-        const nk = normTag(t) || "untagged";
+      rawTags.forEach(nk => {
         if (seenNorm.has(nk)) return;
         seenNorm.add(nk);
-        const disp = nk === "untagged" ? "untagged" : displayTag(nk);
+        const disp = displayTag(nk);
         if (!groups.has(disp)) groups.set(disp, []);
         groups.get(disp).push(n);
       });
@@ -1213,8 +1492,9 @@ function renderTree() {
 
   const entries = Array.from(groups.entries()).filter(([, arr]) => arr.length > 0);
   if (state.groupBy === "tag") {
-    // Pin selected tags to the very top so active tag filters are immediately visible, then sort by count
     entries.sort((a, b) => {
+      if (a[0] === UNTAGGED_SENTINEL) return 1;
+      if (b[0] === UNTAGGED_SENTINEL) return -1;
       const sa = isTagSelected(a[0]) ? 1 : 0;
       const sb = isTagSelected(b[0]) ? 1 : 0;
       if (sa !== sb) return sb - sa;
@@ -1225,28 +1505,33 @@ function renderTree() {
   }
 
   if (!entries.length) {
+    const anyNarrow = hasActiveFilters() || Boolean(state.searchHits);
     html += `<div style="padding:16px 12px;color:var(--text-muted);text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;">
       <div>No notes match ${hasActiveFilters() ? "the active filters" : "your search"}.</div>
-      ${hasActiveFilters() ? `<button type="button" class="btn" data-action="clear-filters">Clear active filters</button>` : ""}
+      ${anyNarrow ? `<button type="button" class="btn" data-action="clear-filters">Reset filters & search</button>` : ""}
     </div>`;
   }
 
   for (const [gKey, items] of entries) {
-    const isTagGroup = state.groupBy === "tag" && gKey !== "untagged";
+    const isUntagged = gKey === UNTAGGED_SENTINEL;
+    const isTagGroup = state.groupBy === "tag" && !isUntagged;
     const tagSel = isTagGroup && isTagSelected(gKey);
     const label = state.groupBy === "category"
       ? (PREFIX_LABELS[gKey] || gKey)
-      : (state.groupBy === "tag" ? `${tagSel ? "✓ " : ""}#${gKey}` : gKey);
+      : (state.groupBy === "tag" ? (isUntagged ? "(no tags)" : `${tagSel ? "✓ " : ""}#${gKey}`) : gKey);
     const dotStyle = state.groupBy === "category"
       ? `background:${PREFIX_COLORS[gKey] || '#8b949e'}`
-      : (state.groupBy === "project" ? `background:${projectColor(gKey)}` : `background:${tagColor(gKey)}`);
+      : (state.groupBy === "project" ? `background:${projectColor(gKey)}` : `background:${isUntagged ? '#8b949e' : tagColor(gKey)}`);
 
     const tagBtnHtml = isTagGroup
       ? `<button type="button" class="tree-tag-btn ${tagSel ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(gKey)}" aria-pressed="${tagSel}" title="${tagSel ? 'Remove' : 'Filter by'} #${escAttr(gKey)}">${tagSel ? '✓ Filtered' : 'Filter'}</button>`
       : "";
 
-    html += `<div class="tree-group ${tagSel ? 'tag-selected' : ''}">
-      <div class="tree-group-hdr" onclick="this.parentElement.classList.toggle('collapsed')">
+    const collapseKey = `${state.groupBy}:${isUntagged ? '__untagged__' : gKey}`;
+    const isCollapsed = state.collapsedGroups.has(collapseKey);
+
+    html += `<div class="tree-group ${tagSel ? 'tag-selected' : ''} ${isCollapsed ? 'collapsed' : ''}">
+      <div class="tree-group-hdr" data-action="toggle-group" data-group-key="${escAttr(collapseKey)}">
         <span class="tree-group-left">
           <span class="caret">▼</span>
           <span class="dot" style="${dotStyle}"></span>
@@ -1306,59 +1591,89 @@ function setVizMode(mode) {
   renderVisualization();
 }
 
+function chkHtml(active, onclickJs, label, title) {
+  return `<button type="button" class="chk-btn ${active ? 'active' : ''}" aria-pressed="${active}" onclick="${onclickJs}" title="${escAttr(title)}">` +
+    `<span class="chk-box">✓</span><span>${escHtml(label)}</span></button>`;
+}
+
 function renderSubControls() {
   const bar = document.getElementById("vizSubControls");
   const m = state.vizMode;
   if (m === "force") {
     bar.innerHTML = `
-      <span style="font-size:11px;color:var(--text-muted);padding:0 3px;">Group:</span>
-      <button class="btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Category</button>
-      <button class="btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Project</button>
-      <button class="btn ${state.colorMode === 'tag' ? 'active' : ''}" onclick="setColorMode('tag')">Tags</button>
-      <button class="btn ${state.groupForce ? 'active' : ''}" onclick="toggleGroupForce()" title="Pull group items together & separate distinct groups">Separate</button>
-      <button class="btn ${state.showHulls ? 'active' : ''}" onclick="toggleHulls()" title="Draggable convex cluster hulls (d3.polygonHull)">Hulls</button>
-      <button class="btn ${state.showTagEdges ? 'active' : ''}" onclick="toggleTagEdges()">Tag Edges</button>
-      <button class="btn ${state.showLabels ? 'active' : ''}" onclick="toggleLabels()">Labels</button>
-      <button class="btn" onclick="fitGraph()" title="Fit all nodes">⊡ Fit</button>
-      <button class="btn" onclick="reheatGraph()" title="Re-run physics">⚡</button>
+      <span class="tb-label" title="Choose how nodes are colored and clustered in the diagram">Cluster by:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')" title="Color & cluster notes by Category (arch, dec, con, bug, dom)">Category</button>
+        <button type="button" class="seg-btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')" title="Color & cluster notes by Project">Project</button>
+        <button type="button" class="seg-btn ${state.colorMode === 'tag' ? 'active' : ''}" onclick="setColorMode('tag')" title="Color & cluster notes by primary #Tag">Tag</button>
+      </div>
+      <span class="tb-sep"></span>
+      ${chkHtml(state.groupForce, "toggleGroupForce()", "Separate groups", "Pull same-group notes close together and push different groups apart")}
+      ${chkHtml(state.showHulls, "toggleHulls()", "Group outlines", "Draw draggable boundary outlines around each group")}
+      ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Shared-tag links", "Draw dotted links between notes that share a #tag")}
+      ${chkHtml(state.showLabels, "toggleLabels()", "Note labels", "Show or hide note ID labels next to nodes")}
+      <span class="tb-sep"></span>
+      <button type="button" class="btn" onclick="fitGraph()" title="Zoom and center to fit all visible nodes">⊡ Fit view</button>
+      <button type="button" class="btn" onclick="reheatGraph()" title="Re-run force layout physics">↻ Re-layout</button>
     `;
   } else if (m === "bundle") {
     bar.innerHTML = `
-      <span style="font-size:11px;color:var(--text-muted);padding:0 4px;">Ring:</span>
-      <button class="btn ${state.bundleGroup === 'project' ? 'active' : ''}" onclick="state.bundleGroup='project';renderSubControls();renderVisualization();">By Project</button>
-      <button class="btn ${state.bundleGroup === 'prefix' ? 'active' : ''}" onclick="state.bundleGroup='prefix';renderSubControls();renderVisualization();">By Category</button>
-      <button class="btn ${state.showTagEdges ? 'active' : ''}" onclick="toggleTagEdges()">+ Shared Tags</button>
-      <button class="btn" onclick="fitCurrentSvg()">⊡ Fit</button>
+      <span class="tb-label" title="Choose how notes are grouped around the outer circle">Ring groups:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.bundleGroup === 'project' ? 'active' : ''}" onclick="state.bundleGroup='project';renderSubControls();renderVisualization();">Project</button>
+        <button type="button" class="seg-btn ${state.bundleGroup === 'prefix' ? 'active' : ''}" onclick="state.bundleGroup='prefix';renderSubControls();renderVisualization();">Category</button>
+      </div>
+      <span class="tb-sep"></span>
+      ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Shared-tag links", "Include connections between notes sharing a #tag")}
+      <span class="tb-sep"></span>
+      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
     `;
   } else if (m === "pack") {
     bar.innerHTML = `
-      <select class="mini-select" onchange="state.packHierarchy=this.value;renderVisualization();">
-        <option value="project-prefix" ${state.packHierarchy === 'project-prefix' ? 'selected' : ''}>Group: Project → Category</option>
-        <option value="prefix-project" ${state.packHierarchy === 'prefix-project' ? 'selected' : ''}>Group: Category → Project</option>
-        <option value="tag" ${state.packHierarchy === 'tag' ? 'selected' : ''}>Group: #Tag Clusters</option>
+      <span class="tb-label">Hierarchy:</span>
+      <select class="mini-select" onchange="state.packHierarchy=this.value;renderVisualization();" title="Choose how outer and inner circles are nested">
+        <option value="project-prefix" ${state.packHierarchy === 'project-prefix' ? 'selected' : ''}>Project → Category</option>
+        <option value="prefix-project" ${state.packHierarchy === 'prefix-project' ? 'selected' : ''}>Category → Project</option>
+        <option value="tag" ${state.packHierarchy === 'tag' ? 'selected' : ''}>#Tag Clusters</option>
       </select>
-      <button class="btn ${state.packMetric === 'degree' ? 'active' : ''}" onclick="state.packMetric='degree';renderSubControls();renderVisualization();">Size: Links</button>
-      <button class="btn ${state.packMetric === 'lines' ? 'active' : ''}" onclick="state.packMetric='lines';renderSubControls();renderVisualization();">Size: Lines</button>
-      <button class="btn ${state.showLabels ? 'active' : ''}" onclick="toggleLabels()" title="Show or hide circle labels">Labels</button>
-      <button class="btn" onclick="if(gCtx.packZoomReset) gCtx.packZoomReset()">⊡ Reset Zoom</button>
+      <span class="tb-label">Bubble size:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.packMetric === 'degree' ? 'active' : ''}" onclick="state.packMetric='degree';renderSubControls();renderVisualization();" title="Size bubbles by number of links">Links</button>
+        <button type="button" class="seg-btn ${state.packMetric === 'lines' ? 'active' : ''}" onclick="state.packMetric='lines';renderSubControls();renderVisualization();" title="Size bubbles by note line count">Lines</button>
+      </div>
+      <span class="tb-sep"></span>
+      ${chkHtml(state.showLabels, "toggleLabels()", "Labels", "Show or hide text labels on bubbles")}
+      <span class="tb-sep"></span>
+      <button type="button" class="btn" onclick="if(gCtx.packZoomReset) gCtx.packZoomReset()" title="Zoom all the way back out">⊡ Reset zoom</button>
     `;
   } else if (m === "alluvial") {
+    const colMode = state.colorMode === "project" ? "project" : "prefix";
     bar.innerHTML = `
-      <button class="btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Color: Category</button>
-      <button class="btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Color: Project</button>
-      <button class="btn ${state.alluvialMaxTags === 16 ? 'active' : ''}" onclick="state.alluvialMaxTags=(state.alluvialMaxTags===16?40:16);renderSubControls();renderVisualization();">
-        ${state.alluvialMaxTags === 16 ? 'Top 16 Tags' : 'All Tags'}
-      </button>
-      <button class="btn" onclick="fitCurrentSvg()">⊡ Fit</button>
+      <span class="tb-label">Color ribbons by:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${colMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Category</button>
+        <button type="button" class="seg-btn ${colMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Project</button>
+      </div>
+      <span class="tb-label">Tags column:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.alluvialMaxTags === 16 ? 'active' : ''}" onclick="state.alluvialMaxTags=16;renderSubControls();renderVisualization();">Top 16</button>
+        <button type="button" class="seg-btn ${state.alluvialMaxTags === 40 ? 'active' : ''}" onclick="state.alluvialMaxTags=40;renderSubControls();renderVisualization();">Top 40</button>
+      </div>
+      <span class="tb-sep"></span>
+      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
     `;
   } else if (m === "matrix") {
     bar.innerHTML = `
-      <span style="font-size:11px;color:var(--text-muted);padding:0 4px;">Order:</span>
-      <button class="btn ${state.matrixOrder === 'prefix' ? 'active' : ''}" onclick="state.matrixOrder='prefix';renderSubControls();renderVisualization();">Category</button>
-      <button class="btn ${state.matrixOrder === 'project' ? 'active' : ''}" onclick="state.matrixOrder='project';renderSubControls();renderVisualization();">Project</button>
-      <button class="btn ${state.matrixOrder === 'degree' ? 'active' : ''}" onclick="state.matrixOrder='degree';renderSubControls();renderVisualization();">Links</button>
-      <button class="btn ${state.matrixShowTags ? 'active' : ''}" onclick="state.matrixShowTags=!state.matrixShowTags;renderSubControls();renderVisualization();">Shared Tags</button>
-      <button class="btn" onclick="fitCurrentSvg()">⊡ Fit</button>
+      <span class="tb-label">Sort rows by:</span>
+      <div class="seg-group">
+        <button type="button" class="seg-btn ${state.matrixOrder === 'prefix' ? 'active' : ''}" onclick="state.matrixOrder='prefix';renderSubControls();renderVisualization();">Category</button>
+        <button type="button" class="seg-btn ${state.matrixOrder === 'project' ? 'active' : ''}" onclick="state.matrixOrder='project';renderSubControls();renderVisualization();">Project</button>
+        <button type="button" class="seg-btn ${state.matrixOrder === 'degree' ? 'active' : ''}" onclick="state.matrixOrder='degree';renderSubControls();renderVisualization();" title="Put most-connected notes first">Most linked</button>
+      </div>
+      <span class="tb-sep"></span>
+      ${chkHtml(state.matrixShowTags, "state.matrixShowTags=!state.matrixShowTags;renderSubControls();renderVisualization();", "Shared-tag cells", "Highlight grid cells where two notes share one or more #tags")}
+      <span class="tb-sep"></span>
+      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
     `;
   }
 }
@@ -1377,40 +1692,49 @@ function renderLegend() {
     ).join("");
   } else {
     cats = `
-      <span class="legend-item"><span class="dot dot-arch"></span>arch</span>
-      <span class="legend-item"><span class="dot dot-dec"></span>dec</span>
-      <span class="legend-item"><span class="dot dot-con"></span>con</span>
-      <span class="legend-item"><span class="dot dot-bug"></span>bug</span>
-      <span class="legend-item"><span class="dot dot-dom"></span>dom</span>
+      <span class="legend-item" title="Architecture & system design"><span class="dot dot-arch"></span>arch</span>
+      <span class="legend-item" title="Architectural decisions"><span class="dot dot-dec"></span>dec</span>
+      <span class="legend-item" title="Conventions & rules"><span class="dot dot-con"></span>con</span>
+      <span class="legend-item" title="Bugs & fixes"><span class="dot dot-bug"></span>bug</span>
+      <span class="legend-item" title="Domain logic"><span class="dot dot-dom"></span>dom</span>
     `;
   }
+
+  let hint = "";
+  let keyExtra = "";
   if (m === "force") {
-    leg.innerHTML = `${cats}
+    hint = "Click a node to read · Drag a node or group outline to move (double-click outline to unpin) · Scroll to zoom";
+    keyExtra = `
       <span style="color:var(--border-strong)">|</span>
       <span class="legend-item"><span class="legend-line both"></span>YAML + [[link]]</span>
       <span class="legend-item"><span class="legend-line"></span>YAML links:</span>
       <span class="legend-item"><span class="legend-line wiki"></span>inline [[link]]</span>
-      ${state.showTagEdges ? '<span class="legend-item"><span class="legend-line tag"></span>shared tag</span>' : ''}`;
+      ${state.showTagEdges ? '<span class="legend-item"><span class="legend-line tag"></span>shared #tag</span>' : ''}`;
   } else if (m === "bundle") {
-    leg.innerHTML = `${cats}
+    hint = "Hover any note around the ring to spotlight → outgoing & ← incoming links · Click an outer colored ring segment to filter";
+    keyExtra = `
       <span style="color:var(--border-strong)">|</span>
       <span class="legend-item"><span style="width:16px;border-top:2.5px solid #58a6ff;display:inline-block"></span>→ outgoing</span>
       <span class="legend-item"><span style="width:16px;border-top:2.5px solid #3fb950;display:inline-block"></span>← incoming backlink</span>
       <span class="legend-item"><span style="width:16px;border-top:2.5px solid #e3b341;display:inline-block"></span>↔ bidirectional</span>`;
   } else if (m === "pack") {
-    leg.innerHTML = `${cats}
-      <span style="color:var(--border-strong)">|</span>
-      <span>Click any outer group/tag circle to zoom in · Click background to zoom out · Hover/select a note to reveal cross-group link arcs</span>`;
+    hint = "Click an outer group circle to zoom in · Click empty background to zoom out · Click an inner note circle to read";
+    keyExtra = `<span style="color:var(--border-strong)">|</span><span>Hover/select a note to reveal cross-cluster link arcs</span>`;
   } else if (m === "alluvial") {
-    leg.innerHTML = `${cats}
-      <span style="color:var(--border-strong)">|</span>
-      <span>Left: <b>Projects</b> ⇄ Center: <b>Notes</b> ⇄ Right: <b>#Tags</b> (click a #tag to filter, hover any column item to trace flows)</span>`;
+    hint = "Hover any project, note, or #tag to trace its flow · Click a project bar (left) or #tag bar (right) to filter";
+    keyExtra = "";
   } else if (m === "matrix") {
-    leg.innerHTML = `${cats}
+    hint = "Row → column cell shows a direct link · Amber tint shows shared #tags · Click any cell or label to read";
+    keyExtra = `
       <span style="color:var(--border-strong)">|</span>
       <span class="legend-item"><span style="width:11px;height:11px;background:#58a6ff;border-radius:2px;display:inline-block"></span>Direct link (row → col)</span>
       ${state.matrixShowTags ? '<span class="legend-item"><span style="width:11px;height:11px;background:rgba(227,179,65,0.42);border-radius:2px;display:inline-block"></span>Shared #tags</span>' : ''}`;
   }
+
+  leg.innerHTML = `
+    <div class="legend-hint"><span class="legend-hint-tag">How to use</span><span>${hint}</span></div>
+    <div class="legend-key-row">${cats}${keyExtra}</div>
+  `;
 }
 
 function renderVisualization(softUpdateOnly = false) {
@@ -2896,33 +3220,31 @@ function focusNodeInGraph(noteId) {
 
 function fitGraph() {
   if (!window.d3 || !gCtx.svg || !gCtx.zoomBehavior || !gCtx.nodes.length) return;
-  const xs = gCtx.nodes.map(n => n.x || 0), ys = gCtx.nodes.map(n => n.y || 0);
-  const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 125;
-  const minY = Math.min(...ys) - 65, maxY = Math.max(...ys) + 65;
+  const hullPad = state.showHulls ? 34 : 18;
+  const minX = Math.min(...gCtx.nodes.map(n => (n.x || 0) - (n.radius || 10) - hullPad));
+  const maxX = Math.max(...gCtx.nodes.map(n => {
+    const lblW = state.showLabels ? ((n.id ? n.id.length : 12) * 6.7 + 12) : 0;
+    return (n.x || 0) + (n.radius || 10) + Math.max(hullPad, lblW);
+  }));
+  const minY = Math.min(...gCtx.nodes.map(n => (n.y || 0) - (n.radius || 10) - hullPad - 14));
+  const maxY = Math.max(...gCtx.nodes.map(n => (n.y || 0) + (n.radius || 10) + hullPad));
   const bw = Math.max(120, maxX - minX), bh = Math.max(120, maxY - minY);
-  const usableH = Math.max(200, gCtx.height - 150);
-  const scale = Math.min(1.5, 0.90 / Math.max(bw / gCtx.width, bh / usableH));
+  const topClear = 104, bottomClear = 80;
+  const usableH = Math.max(180, gCtx.height - topClear - bottomClear);
+  const usableW = Math.max(200, gCtx.width - 28);
+  const scale = Math.min(1.5, 0.92 / Math.max(bw / usableW, bh / usableH));
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const yOffset = (topClear - bottomClear) / 2;
   gCtx.svg.transition().duration(360).call(
     gCtx.zoomBehavior.transform,
-    d3.zoomIdentity.translate(0, 34).scale(scale).translate(-cx, -cy)
+    d3.zoomIdentity.translate(0, yOffset).scale(scale).translate(-cx, -cy)
   );
 }
 
 function reheatGraph() { if (gCtx.sim) gCtx.sim.alpha(0.85).restart(); }
 
-function setColorMode(mode, syncSidebar = true) {
+function setColorMode(mode) {
   state.colorMode = mode;
-  if (syncSidebar && state.vizMode === "force") {
-    const sbMode = mode === "project" ? "project" : (mode === "tag" ? "tag" : "category");
-    if (state.groupBy !== sbMode) {
-      state.groupBy = sbMode;
-      document.querySelectorAll(".gtab").forEach(b =>
-        b.classList.toggle("active", b.dataset.group === sbMode)
-      );
-      renderTree();
-    }
-  }
   renderSubControls();
   if (state.vizMode === "force" && gCtx.retargetGroups) {
     gCtx.retargetGroups();
@@ -3112,35 +3434,40 @@ function renderCurrentNote() {
     <span class="cat-badge" style="background:${col}22;color:${col};border:1px solid ${col}55;">
       ${escHtml(n.prefix)}
     </span>
-    <span>${escHtml(n.project || "vault")}</span>
+    <span style="white-space:nowrap;">${escHtml(n.project || "vault")}</span>
     <span style="color:var(--text-dim)">/</span>
-    <b style="color:var(--text)">${escHtml(n.filename)}</b>
+    <b style="color:var(--text)" title="${escAttr(n.filename)}">${escHtml(n.filename)}</b>
   `;
   const pct = Math.min(100, Math.round((n.lines / n.max_lines) * 100));
   const fill = document.getElementById("readerBudgetFill");
   fill.style.width = pct + "%";
   fill.style.background = n.lines >= n.max_lines ? "var(--c-bug)" : (pct >= 86 ? "var(--c-dom)" : "var(--c-con)");
-  document.getElementById("readerLineText").textContent = `${n.lines} / ${n.max_lines} lines`;
+  document.getElementById("readerLineText").textContent = `Length: ${n.lines} / ${n.max_lines} lines`;
   document.getElementById("readerUpdated").textContent = n.updated ? `updated ${n.updated}` : "";
 
-  const props = [];
+  const propRows = [];
   const faceted = hasActiveFilters() ? computeFacetedTagCounts() : null;
-  (n.tags || []).forEach(t => {
-    const active = isTagSelected(t);
-    const cnt = faceted ? (faceted.get(normTag(t)) ?? "") : "";
-    const title = active
-      ? `Active filter #${t} — click to remove (Alt+click: only this tag)`
-      : `Filter by #${t}${cnt !== "" ? ` (${cnt} matching)` : ""} (Alt+click: only this tag)`;
-    props.push(
-      `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(t)}" aria-pressed="${active}" title="${escAttr(title)}">` +
-      `<span>${active ? '✓ ' : ''}#${escHtml(t)}</span>` +
-      `${active ? '<span style="font-size:9.5px;">✕</span>' : ''}</button>`
-    );
-  });
-  (n.source_files || []).forEach(sf => {
-    props.push(`<span class="src-chip" title="Source file">${escHtml(sf)}</span>`);
-  });
-  document.getElementById("readerProps").innerHTML = props.join("");
+  if (n.tags && n.tags.length) {
+    const tagBtns = n.tags.map(t => {
+      const active = isTagSelected(t);
+      const cnt = faceted ? (faceted.get(normTag(t)) ?? "") : "";
+      const title = active
+        ? `Active tag filter #${t} — click to remove (Alt+click: only this tag)`
+        : `Click to filter by #${t}${cnt !== "" ? ` (${cnt} matching)` : ""} (Alt+click: only this tag)`;
+      return `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(t)}" aria-pressed="${active}" title="${escAttr(title)}">` +
+        `<span>${active ? '✓ ' : ''}#${escHtml(t)}</span></button>`;
+    }).join("");
+    propRows.push(`<div class="props-row"><span class="props-row-lbl" title="Click any tag to filter notes">Tags:</span>${tagBtns}</div>`);
+  }
+  if (n.source_files && n.source_files.length) {
+    const srcChips = n.source_files.map(sf =>
+      `<span class="src-chip" title="Referenced source file">${escHtml(sf)}</span>`
+    ).join("");
+    propRows.push(`<div class="props-row"><span class="props-row-lbl" title="Source files referenced by this note">Files:</span>${srcChips}</div>`);
+  }
+  const propsBox = document.getElementById("readerProps");
+  propsBox.style.display = propRows.length ? "flex" : "none";
+  propsBox.innerHTML = propRows.join("");
   renderFilterStrips();
 
   const contentBox = document.getElementById("readerContent");
@@ -3183,9 +3510,10 @@ function renderCurrentNote() {
   }
 }
 
-function toggleRaw() {
-  state.showRaw = !state.showRaw;
-  document.getElementById("btnRawToggle").classList.toggle("active", state.showRaw);
+function setRawMode(raw) {
+  state.showRaw = Boolean(raw);
+  document.getElementById("btnViewRendered")?.classList.toggle("active", !state.showRaw);
+  document.getElementById("btnViewRaw")?.classList.toggle("active", state.showRaw);
   renderCurrentNote();
 }
 
