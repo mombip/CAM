@@ -247,6 +247,37 @@ python scripts/validate_cam.py
 
 ---
 
+## Git-Backed `~/.cam/` Memory Vault & Private Remote Sync
+
+Your global `~/.cam/` vault is initialized as its own self-contained Git
+repository (`main` branch, LF-normalized `.gitattributes`, and `.gitignore`
+excluding `.obsidian/workspace*.json` and `.qmd/`):
+
+- **Automatic Local Git Commits:** Every `cam_save` and `cam_handoff` call
+  automatically creates a clean local commit (`cam: save <note-id> (<project>)`
+  or `cam: update handoff-current`) so you get full version history, `git log`,
+  and `git revert` across all agents. *(Set `CAM_GIT_AUTOCOMMIT=0` to disable.)*
+- **Optional Private GitHub Backup & Multi-Machine Sync (`scripts/cam_git.py`):**
+  Connect `~/.cam/` to a private Git repository to back up or sync memories
+  across machines (including manual edits made in Obsidian):
+
+```bash
+# 1. Create a private vault repo on GitHub (via gh CLI) and wire origin
+gh repo create cam-vault --private
+python scripts/cam_git.py remote https://github.com/<owner>/cam-vault.git
+
+# 2. Commit any manual Obsidian edits, pull --rebase, and push to origin
+python scripts/cam_git.py sync
+
+# 3. Inspect vault Git status & recent memory commits anytime
+python scripts/cam_git.py status
+```
+
+*(Optional: set `CAM_GIT_AUTOPUSH=1` to automatically push in the background on
+every `cam_save` / `cam_handoff` once `origin` is configured.)*
+
+---
+
 ## Vault Structure & Schemas (`~/.cam/`)
 
 ### `~/.cam/INDEX.md` (Strictly < 100 Lines)

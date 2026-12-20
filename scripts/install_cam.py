@@ -46,6 +46,7 @@ AGY_WRITE_MATCHER = "write_file|edit_file"
 CLAUDE_WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 RUNTIME_SCRIPTS = (
     "cam_paths.py",
+    "cam_git.py",
     "cam_hook.py",
     "cam_recall.py",
     "cam_mcp.py",

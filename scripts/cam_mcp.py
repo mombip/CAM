@@ -32,6 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import cam_git  # noqa: E402
 import cam_paths  # noqa: E402
 import cam_recall  # noqa: E402
 import init_cam  # noqa: E402
@@ -330,6 +331,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
         dest = vault / "handoff-current.md"
         dest.write_text(content, encoding="utf-8", newline="\n")
+        cam_git.auto_commit(vault, "cam: update handoff-current", paths=[dest])
         record_memory_write()
         return _tool_result(f"updated {dest}")
 

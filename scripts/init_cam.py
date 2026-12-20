@@ -28,6 +28,10 @@ try:
     import cam_paths
 except ImportError:
     cam_paths = None  # Standalone stdin execution fallback
+try:
+    import cam_git
+except ImportError:
+    cam_git = None
 
 VALID_PREFIXES = ("arch-", "dec-", "con-", "bug-", "dom-")
 SLUG_RE = re.compile(r"^(arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -81,6 +85,7 @@ VAULT_GITIGNORE = """.obsidian/workspace*.json
 .DS_Store
 Thumbs.db
 """
+VAULT_GITATTRIBUTES = "* text=auto\n*.md text eol=lf\n"
 
 
 def _default_vault_path() -> Path:
@@ -124,18 +129,31 @@ def init_vault(
         gitignore_path.write_text(VAULT_GITIGNORE, encoding="utf-8", newline="\n")
         actions.append(f"wrote {gitignore_path}")
 
-    if git_init and not (cam_dir / ".git").exists():
-        git_bin = shutil.which("git")
-        if git_bin:
-            res = subprocess.run(
-                [git_bin, "init"],
-                cwd=str(cam_dir),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if res.returncode == 0:
-                actions.append(f"initialized git repository in {cam_dir}")
+    gitattr_path = cam_dir / ".gitattributes"
+    if not gitattr_path.exists():
+        gitattr_path.write_text(VAULT_GITATTRIBUTES, encoding="utf-8", newline="\n")
+        actions.append(f"wrote {gitattr_path}")
+
+    if git_init:
+        if cam_git is not None:
+            ok, msg = cam_git.ensure_git_repo(cam_dir)
+            if ok and "initialized" in msg:
+                actions.append(msg)
+            committed, _ = cam_git.auto_commit(cam_dir, "cam: initialize memory vault")
+            if committed:
+                actions.append(f"committed initial vault snapshot in {cam_dir}")
+        elif not (cam_dir / ".git").exists():
+            git_bin = shutil.which("git")
+            if git_bin:
+                res = subprocess.run(
+                    [git_bin, "init", "-b", "main"],
+                    cwd=str(cam_dir),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    actions.append(f"initialized git repository in {cam_dir}")
 
     return cam_dir, actions
 
@@ -210,6 +228,12 @@ def create_note(
 
     note_path.write_text(note_content, encoding="utf-8", newline="\n")
     _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
+    if cam_git is not None:
+        cam_git.auto_commit(
+            cam_dir,
+            f"cam: save {note_id} ({clean_project})",
+            paths=[note_path, cam_dir / "INDEX.md"],
+        )
     return note_path
 
 

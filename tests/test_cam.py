@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import cam_git  # noqa: E402
 import cam_hook  # noqa: E402
 import cam_mcp  # noqa: E402
 import cam_recall  # noqa: E402
@@ -185,6 +186,73 @@ class TestInitAndValidateVault(unittest.TestCase):
             txt2 = p2.read_text(encoding="utf-8")
             self.assertEqual(txt2.count("# Existing Heading"), 1)
             self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_git_autocommit_and_bare_remote_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+
+            # 1. Initialize git-backed vault and create a note (triggers real git auto-commit)
+            init_cam.init_vault(vault, git_init=True)
+            init_cam.create_note(
+                vault,
+                note_id="dec-git-vault",
+                title="Git-Backed Vault",
+                project="global",
+                tags=["git", "backup"],
+                summary="Every memory save creates an atomic Git commit.",
+            )
+
+            log = subprocess.run(
+                ["git", "-C", str(vault), "log", "--oneline"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertIn("cam: initialize memory vault", log)
+            self.assertIn("cam: save dec-git-vault (global)", log)
+
+            # 2. Untracked manual Obsidian edit is committed cleanly via cmd_sync (without remote)
+            (vault / "INDEX.md").write_text(
+                (vault / "INDEX.md").read_text(encoding="utf-8") + "<!-- manual edit -->\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(cam_git.cmd_sync(vault, message="cam: sync manual obsidian edit"), 0)
+
+            log_after = subprocess.run(
+                ["git", "-C", str(vault), "log", "--oneline"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertIn("cam: sync manual obsidian edit", log_after)
+
+            # 3. CAM_GIT_AUTOCOMMIT=0 skips auto-commit while still writing the file
+            old_env = os.environ.get("CAM_GIT_AUTOCOMMIT")
+            os.environ["CAM_GIT_AUTOCOMMIT"] = "0"
+            try:
+                init_cam.create_note(
+                    vault,
+                    note_id="con-no-autocommit",
+                    title="Opt Out Auto Commit",
+                    summary="File written without auto-committing.",
+                )
+            finally:
+                if old_env is None:
+                    os.environ.pop("CAM_GIT_AUTOCOMMIT", None)
+                else:
+                    os.environ["CAM_GIT_AUTOCOMMIT"] = old_env
+
+            dirty = subprocess.run(
+                ["git", "-C", str(vault), "status", "--porcelain"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            self.assertIn("con-no-autocommit.md", dirty)
+
+            # 4. Wiring and updating remote origin works cleanly
+            self.assertEqual(cam_git.cmd_remote(vault, "https://example.invalid/cam-vault.git"), 0)
+            self.assertEqual(cam_git.has_origin(vault), "https://example.invalid/cam-vault.git")
 
     def test_obsidian_wikilink_aliases_headings_and_property_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
