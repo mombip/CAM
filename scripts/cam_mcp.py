@@ -227,7 +227,8 @@ def _refresh_qmd_async() -> bool:
         }
         if os.name == "nt":
             kwargs["creationflags"] = (
-                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
         else:
             kwargs["start_new_session"] = True

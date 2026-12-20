@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
 import shutil
 import subprocess
@@ -145,12 +146,18 @@ def init_vault(
         elif not (cam_dir / ".git").exists():
             git_bin = shutil.which("git")
             if git_bin:
+                git_kw = (
+                    {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+                    if os.name == "nt"
+                    else {}
+                )
                 res = subprocess.run(
                     [git_bin, "init", "-b", "main"],
                     cwd=str(cam_dir),
                     capture_output=True,
                     text=True,
                     check=False,
+                    **git_kw,
                 )
                 if res.returncode == 0:
                     actions.append(f"initialized git repository in {cam_dir}")

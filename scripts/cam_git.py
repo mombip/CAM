@@ -36,6 +36,12 @@ def _git_bin() -> str | None:
     return shutil.which("git")
 
 
+def _no_window_kw() -> dict:
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
 def _run_git(vault: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     git = _git_bin()
     if not git:
@@ -47,6 +53,7 @@ def _run_git(vault: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         encoding="utf-8",
         errors="replace",
         check=False,
+        **_no_window_kw(),
     )
 
 
@@ -154,7 +161,8 @@ def _push_background(vault: Path) -> None:
         }
         if os.name == "nt":
             kwargs["creationflags"] = (
-                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
         else:
             kwargs["start_new_session"] = True

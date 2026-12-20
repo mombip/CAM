@@ -40,12 +40,18 @@ def is_port_open(host: str, port: int, timeout: float = 0.75) -> bool:
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    extra = (
+        {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+        if os.name == "nt"
+        else {}
+    )
     return subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         text=True,
         capture_output=True,
         check=False,
+        **extra,
     )
 
 
@@ -129,7 +135,8 @@ def cmd_serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, daemon: bool =
         }
         if os.name == "nt":
             kwargs["creationflags"] = (
-                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             )
         else:
             kwargs["start_new_session"] = True
