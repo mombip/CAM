@@ -152,9 +152,16 @@ irm https://raw.githubusercontent.com/<owner>/CAM/main/scripts/init_cam.py | pyt
 
 Running `python scripts/install_cam.py --global` configures:
 - **Shared Cross-Project Vault:** `~/.cam/` (`INDEX.md`, `handoff-current.md`, `.gitignore`, and local `git init`)
-- **Claude Code:** `~/.claude/skills/cam/SKILL.md` and `~/.claude/plugins/cam/` (self-contained `cam_mcp.py`, `cam_hook.py`, `hooks/hooks.json`, `.mcp.json`)
-- **Google Antigravity:** `~/.gemini/config/plugins/cam/` (`plugin.json`, `hooks.json`, `mcp_config.json`, `rules/AGENTS.md`, copied `skills/cam/SKILL.md`, and bundled scripts)
+- **Claude Code:** `~/.claude/skills/cam/SKILL.md` and `~/.claude/plugins/cam/` (self-contained `cam_mcp.py`, `cam_hook.py`, `hooks/hooks.json`, `.mcp.json`, and `.claude-plugin/marketplace.json`)
+- **Google Antigravity:** `~/.gemini/config/plugins/cam/` (`plugin.json`, `hooks.json`, `mcp_config.json`, `rules/AGENTS.md`, copied `skills/cam/SKILL.md`, and bundled scripts — auto-discovered live)
 - **Codex & Open Agent Standard:** `~/.agents/skills/cam/SKILL.md`
+
+To enable the global hooks and `cam` MCP tools in **Claude Code** after running `--global`, register the prepared local bundle once (and run `/reload-plugins` or `/exit` → `claude --resume` in any already-open Claude session):
+
+```bash
+claude plugin marketplace add ~/.claude/plugins/cam
+claude plugin install cam@cam
+```
 
 Every installed plugin directory carries a `.cam-install.json` ownership marker
 so re-installs and uninstalls never clobber third-party directories (and
