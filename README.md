@@ -310,6 +310,34 @@ Code and Google Antigravity — **without ever attaching `PreToolUse` to
 
 ---
 
+## Live Multi-Agent Orchestration with `agent-desk` (`desk`)
+
+CAM pairs cleanly with **[`agent-desk`](https://github.com/mombip/agent-desk)**
+in **CLI-first mode** (`0` baseline MCP schema tokens, `0` idle hook tokens) for
+real-time cross-model coordination between **Claude Code** (`claude`) and
+**Google Antigravity** (`agy`):
+
+- **Clear Separation of Concerns:**
+  - **`agent-desk` (`desk`):** Live task dispatch (`desk delegate`), warm worker
+    context reuse (`desk workers` → `--reuse`), exclusive file/glob write-lease
+    fencing (`desk lease` + `desk hook-guard`), non-stopping worker error
+    recovery (`KIND:ERROR` / `KIND:NEED_DATA`), and the live monitor (`desk ui`).
+  - **`CAM` (`~/.cam/` + `cam` MCP / `qmd`):** Persistent single source of truth
+    for architecture (`arch-`), decisions (`dec-`), conventions (`con-`), bug
+    root causes (`bug-`), domain rules (`dom-`), and session handoffs.
+- **Zero Hook Conflicts:**
+  - `CAM` runs `SessionStart`, `PostToolUse` (write-dirty marker), and `Stop`
+    (auto-memory checkpoint only on unsaved code edits).
+  - `agent-desk` runs `PreInvocation` / `UserPromptSubmit` (`desk hook-check`,
+    `0` tokens when inbox is empty), `PreToolUse` (`desk hook-guard` on file
+    edits only for active write-lease fencing), and `Stop` (`desk hook-check`).
+- **Token-Minimized Delegation (`<= 40 tokens` / `<= 300 chars`):** Query
+  `cam_search` / `INDEX.md` before `desk delegate` so compact `MSG:` payloads
+  pass `PTR:<file#L1-40>` and `[[note-id]]` slugs instead of duplicating
+  context, then promote durable findings back into `~/.cam/` via `cam_save`.
+
+---
+
 ## Running CAM's Test Suite
 
 ```bash

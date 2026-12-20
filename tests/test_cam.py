@@ -161,6 +161,31 @@ class TestInitAndValidateVault(unittest.TestCase):
             )
             self.assertEqual(validate_cam.validate_vault(vault), [])
 
+    def test_create_note_with_body_inserts_title_unless_h1_already_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            p1 = init_cam.create_note(
+                vault,
+                note_id="con-auto-heading",
+                title="Auto Heading Inserted",
+                body_text="- Body without H1 heading.",
+                summary="Inserts H1 when body omits it.",
+            )
+            txt1 = p1.read_text(encoding="utf-8")
+            self.assertEqual(txt1.count("# Auto Heading Inserted"), 1)
+
+            p2 = init_cam.create_note(
+                vault,
+                note_id="con-existing-heading",
+                title="Existing Heading",
+                body_text="# Existing Heading\n\n- Body already has H1.",
+                summary="Skips duplicate H1 when body already starts with #.",
+            )
+            txt2 = p2.read_text(encoding="utf-8")
+            self.assertEqual(txt2.count("# Existing Heading"), 1)
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
     def test_obsidian_wikilink_aliases_headings_and_property_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"

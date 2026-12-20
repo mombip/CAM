@@ -181,3 +181,36 @@ exact 5 sections:
 
 Keep handoffs factual, concise, and self-contained so the next agent can resume
 without reading prior chat transcripts.
+
+---
+
+## 5. Live Multi-Agent Orchestration with `agent-desk` (`desk`)
+
+When coordinating parallel sessions or cross-model tasks between **Claude Code**
+(`claude`), **Google Antigravity** (`agy`), or **Codex** via `agent-desk`:
+
+### Clear Separation of Concerns
+- **`agent-desk` (`desk`, CLI-first, 0 baseline context tokens):** Owns live
+  ephemeral coordination — task dispatch (`desk delegate`), warm worker reuse
+  (`desk workers` → `--reuse`), exclusive file/glob write leases (`desk lease`
+  + `PreToolUse` `desk hook-guard` preventing concurrent edit collisions on
+  shared manifests or source globs), non-stopping worker recovery
+  (`KIND:ERROR` / `KIND:NEED_DATA`), and the live monitor UI (`desk ui`).
+- **`CAM` (`~/.cam/` + `cam` MCP / `qmd`):** Owns durable knowledge — system
+  architecture, cross-project & repo conventions, module maps, verified bug
+  root causes, and rolling session handoffs (`INDEX.md` + `handoff-current.md`).
+
+### Token-Minimized Delegation Protocol (`<= 40 tokens` / `<= 300 chars`)
+1. **Recall Before Dispatch:** Before calling `desk delegate`, check
+   `~/.cam/INDEX.md` or `cam_search` so your compact delegation references
+   exact `PTR:<path#Lstart-end>` code slices and `[[note-id]]` memory slugs
+   rather than pasting background prose into `--title` / `--msg`.
+2. **Lease Before Parallel Edits:** Claim explicit file/glob write leases
+   (`desk lease "<glob>" --task <T-id>`) before parallel `implement` work, and
+   delegate cross-model `code_review`, `hole_hunt`, `critique`, or isolated
+   module `implement` tasks between `claude` and `agy`.
+3. **Promote Durable Findings After Verdict:** When a delegated task returns a
+   verdict or uncovers a root cause/architectural constraint, promote the
+   distilled lesson into `~/.cam/<prefix>-<slug>.md` via `cam_save` (<80 lines;
+   updates `INDEX.md` and triggers `qmd update` when QMD is installed) and
+   refresh `~/.cam/handoff-current.md` via `cam_handoff`.

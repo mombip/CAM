@@ -1,14 +1,13 @@
 <!-- CAM:START -->
-# Common Agents Memory (CAM) Instructions
+# Common Agents Memory (CAM) & Live Multi-Agent Coordination
 
-This environment uses **CAM** (`~/.cam/`, overridable via `CAM_VAULT`) as a
-shared, persistent, low-token, **cross-project** memory vault across AI agents
-(Claude Code, Google Antigravity, Codex, and other MCP/skill-compatible agents)
-so every project benefits from shared standards, decisions, architecture, and
-fixes. Follow the `cam` skill protocol and these four rules in every session:
+This environment uses **CAM** (`~/.cam/`, overridable via `CAM_VAULT`) for
+persistent, cross-project memory and **`agent-desk` (`desk`)** (when installed)
+for live cross-agent orchestration across **Claude Code** (`claude`), **Google
+Antigravity** (`agy`), **Codex**, and other MCP/skill-compatible agents:
 
 1. **Session Start:** Read `~/.cam/INDEX.md` (<100 lines) and
-   `~/.cam/handoff-current.md` (<60 lines) via `cam_get` (or the SessionStart
+   `~/.cam/handoff-current.md` (<60 lines) via `cam_get` (or the `SessionStart`
    context) before exploring the workspace. Never dump the full vault directory.
 2. **Search Before Scanning:** Call `cam_search` (built-in zero-dependency
    BM25F + project boost + 1-hop `[[note-id]]` graph, automatically blended
@@ -24,4 +23,17 @@ fixes. Follow the `cam` skill protocol and these four rules in every session:
    `~/.cam/handoff-current.md` (<60 lines) with `Active Goal`,
    `Recent Changes`, `Verification Status`, `Next Concrete Step`, and
    `Relevant Links ([[note-id]])` so the next agent resumes seamlessly.
+5. **Live Multi-Agent Orchestration (`agent-desk` + `CAM`):**
+   - **Separation of Concerns:** `desk` handles live task dispatch
+     (`desk delegate`), warm worker reuse (`--reuse`), file/glob write leases
+     (`desk lease`, preventing concurrent edit collisions), non-stopping error
+     recovery (`KIND:ERROR` / `KIND:NEED_DATA`), and the live monitor
+     (`desk ui`); **CAM** remains the single source of truth for persistent
+     architecture, conventions, module maps, bug root causes, and handoffs.
+   - **Token-Minimized Delegation (`<= 40 tokens` / `<= 300 chars`):** Before
+     `desk delegate`, check `INDEX.md` or `cam_search` so compact `MSG:` /
+     `--ptr` payloads reference exact `PTR:<file#Lstart-end>` slices and
+     `[[note-id]]` slugs instead of duplicating context; lease target globs
+     before parallel `implement` edits; and after completion, promote durable
+     findings into `~/.cam/` via `cam_save` (`qmd update`) and `cam_handoff`.
 <!-- CAM:END -->

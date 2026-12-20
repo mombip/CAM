@@ -176,7 +176,11 @@ def create_note(
     summary_text = summary or f"Notes on {display_title.lower()}."
 
     if body_text and body_text.strip():
-        rendered_body = body_text.strip() + "\n"
+        stripped_body = body_text.strip()
+        if title and not stripped_body.startswith("# "):
+            rendered_body = f"# {display_title}\n\n{stripped_body}\n"
+        else:
+            rendered_body = stripped_body + "\n"
     else:
         rendered_body = (
             f"# {display_title}\n\n"
