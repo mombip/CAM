@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Self-contained HTML/CSS/JS frontend for CAM Memory Navigator.
 
-Provides 5 interactive D3.js visualization modes + Structure Tree + Markdown Reader:
-1. Force   — Disjoint Force-Directed Graph (forceX/forceY) + Mobile Patent Suits curved
-             directed arcs + toggleable Group Convex Hulls (d3.polygonHull).
-2. Bundle  — Observable Hierarchical Edge Bundling (d3.cluster + d3.lineRadial +
-             d3.curveBundle.beta(0.85) + outer d3.arc Project/Category ring).
-3. Pack    — Observable Zoomable Circle Packing (d3.pack + d3.interpolateZoom) over
-             Project->Category, Category->Project, or #Tag clusters + link arc overlay.
-4. Alluvial— 3-Column Alluvial / Sankey Ribbon Flow (Projects <-> Notes <-> #Tags).
-5. Matrix  — Observable Les Misérables Adjacency & Shared-Tag Co-Occurrence Matrix.
+Provides 6 interactive D3.js visualization modes + Structure Tree + Markdown Reader:
+1. Force    — Curved-Arc Force Graph (Mobile Patent Suits arcs) + Group Separation + Hulls.
+2. Disjoint — Observable Disjoint Force-Directed Graph (@d3/disjoint-force-directed-graph/2)
+              with forceX/forceY detached-subgraph framing, straight edges, connected-island
+              detection, and group cohesion/separation physics.
+3. Bundle   — Observable Hierarchical Edge Bundling (d3.cluster + d3.lineRadial +
+              d3.curveBundle.beta(0.85) + outer d3.arc Project/Category ring).
+4. Pack     — Observable Zoomable Circle Packing (d3.pack + d3.interpolateZoom) over
+              Project->Category, Category->Project, or #Tag clusters + link arc overlay.
+5. Alluvial — 3-Column Alluvial / Sankey Ribbon Flow (Projects <-> Notes <-> #Tags).
+6. Matrix   — Observable Les Misérables Adjacency & Shared-Tag Co-Occurrence Matrix.
 """
 
 from __future__ import annotations
@@ -158,26 +160,39 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .workspace { display: flex; flex: 1; min-height: 0; width: 100%; overflow: hidden; }
 
-  /* Segmented Radio Group vs Checkbox Toggles (distinct affordances) */
+  /* Segmented Radio Switch Capsules vs Checkbox Toggles vs Actions */
+  .tb-section {
+    display: inline-flex; align-items: center; gap: 5px; pointer-events: auto;
+    background: rgba(24, 26, 31, 0.92); backdrop-filter: blur(6px);
+    padding: 3px 5px; border-radius: 8px; border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tb-section.is-radio {
+    padding: 3px 4px 3px 8px;
+    border-color: var(--border-strong);
+    background: rgba(22, 25, 32, 0.94);
+  }
   .tb-label {
-    font-size: 10.8px; font-weight: 600; color: var(--text-dim);
-    padding: 0 2px 0 3px; white-space: nowrap; user-select: none;
+    font-size: 10.8px; font-weight: 600; color: var(--text-muted);
+    padding: 0 2px 0 0; white-space: nowrap; user-select: none;
   }
   .tb-sep {
     width: 1px; height: 18px; background: var(--border-strong); margin: 0 3px; flex-shrink: 0;
   }
   .seg-group {
-    display: inline-flex; align-items: center; background: var(--bg-canvas);
-    border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 1px;
+    display: inline-flex; align-items: center; background: #0d0f13;
+    border: 1px solid var(--border-strong); border-radius: 6px; padding: 2px; gap: 2px;
   }
   .seg-btn {
     border: none; background: transparent; color: var(--text-muted);
     font-size: 11.2px; padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
   }
   .seg-btn:hover { color: var(--text); background: var(--bg-hover); }
   .seg-btn.active {
-    background: var(--bg-active); color: #ffffff; font-weight: 600;
-    box-shadow: inset 0 0 0 1px rgba(88, 166, 255, 0.45);
+    background: linear-gradient(180deg, #253854 0%, #1c2a3f 100%);
+    color: #ffffff; font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(88, 166, 255, 0.55);
   }
   .chk-btn {
     display: inline-flex; align-items: center; gap: 5px;
@@ -407,21 +422,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .graph-pane.hidden, .reader-pane.hidden { display: none; }
   .graph-toolbar {
     position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10;
-    display: flex; align-items: flex-start; justify-content: space-between;
-    pointer-events: none; gap: 8px; flex-wrap: wrap;
+    display: flex; flex-direction: column; align-items: flex-start;
+    pointer-events: none; gap: 6px;
   }
-  .graph-toolbar-group {
-    display: flex; align-items: center; gap: 4px; pointer-events: auto; flex-wrap: wrap;
-    background: rgba(24, 26, 31, 0.9); backdrop-filter: blur(6px);
-    padding: 4px 6px; border-radius: 7px; border: 1px solid var(--border);
-  }
-  .viz-tab {
-    font-size: 11.5px; font-weight: 600; padding: 4px 9px; border-radius: 5px;
-    border: 1px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer;
-  }
-  .viz-tab:hover { background: var(--bg-hover); color: var(--text); }
-  .viz-tab.active {
-    background: var(--bg-active); color: #fff; border-color: var(--accent);
+  .graph-subtoolbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: none;
   }
   .graph-legend {
     position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 10;
@@ -604,10 +609,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   </div>
   <div style="display:flex;align-items:center;gap:8px;">
     <span class="topbar-label">Layout:</span>
-    <div class="view-modes">
-      <button class="btn" data-view="graph" onclick="setViewMode('graph')" title="Graph diagram only (hide note reader)">Graph</button>
-      <button class="btn active" data-view="split" onclick="setViewMode('split')" title="Split view: Graph + Note reader side by side">Split</button>
-      <button class="btn" data-view="reader" onclick="setViewMode('reader')" title="Note reader only (hide graph)">Note</button>
+    <div class="seg-group view-modes" role="radiogroup" aria-label="Workspace layout">
+      <button class="seg-btn" data-view="graph" onclick="setViewMode('graph')" title="Graph diagram only (hide note reader)">Graph</button>
+      <button class="seg-btn active" data-view="split" onclick="setViewMode('split')" title="Split view: Graph + Note reader side by side">Split</button>
+      <button class="seg-btn" data-view="reader" onclick="setViewMode('reader')" title="Note reader only (hide graph)">Note</button>
     </div>
     <div class="help-wrap">
       <button type="button" class="btn" id="btnHelp" data-action="toggle-help" title="How to use CAM Memory Navigator">? Guide</button>
@@ -686,20 +691,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="tree-scroll" id="treeContainer"></div>
   </aside>
 
-  <!-- CENTER: 5 D3 VISUALIZATION MODES -->
+  <!-- CENTER: 6 D3 VISUALIZATION MODES -->
   <section class="graph-pane" id="graphPane">
     <div class="graph-toolbar">
-      <!-- D3 Visualization Mode Switcher -->
-      <div class="graph-toolbar-group" id="vizModeTabs">
-        <button class="viz-tab active" data-viz="force" onclick="setVizMode('force')" title="How notes link to each other (clustered into groups)">Force Graph</button>
-        <button class="viz-tab" data-viz="bundle" onclick="setVizMode('bundle')" title="Which groups link to which around a radial ring">Edge Bundle</button>
-        <button class="viz-tab" data-viz="pack" onclick="setVizMode('pack')" title="How big each group or #tag cluster is (zoomable bubbles)">Circle Pack</button>
-        <button class="viz-tab" data-viz="alluvial" onclick="setVizMode('alluvial')" title="How Projects fan out into Notes and #Tags">Tag Flow</button>
-        <button class="viz-tab" data-viz="matrix" onclick="setVizMode('matrix')" title="Grid showing who links to whom and shared #tags">Matrix</button>
+      <!-- D3 Visualization Mode Radio Switch -->
+      <div class="tb-section is-radio" id="vizModeTabs" role="radiogroup" aria-label="Visualization view">
+        <span class="tb-label">View:</span>
+        <div class="seg-group">
+          <button type="button" class="seg-btn active" data-viz="force" onclick="setVizMode('force')" title="Curved-arc Force Graph (Mobile Patent Suits arcs + clustered groups)">Force</button>
+          <button type="button" class="seg-btn" data-viz="disjoint" onclick="setVizMode('disjoint')" title="Observable Disjoint Force-Directed Graph (forceX/forceY connected islands & isolated notes)">Disjoint</button>
+          <button type="button" class="seg-btn" data-viz="bundle" onclick="setVizMode('bundle')" title="Which groups link to which around a radial ring">Edge Bundle</button>
+          <button type="button" class="seg-btn" data-viz="pack" onclick="setVizMode('pack')" title="How big each group or #tag cluster is (zoomable bubbles)">Circle Pack</button>
+          <button type="button" class="seg-btn" data-viz="alluvial" onclick="setVizMode('alluvial')" title="How Projects fan out into Notes and #Tags">Tag Flow</button>
+          <button type="button" class="seg-btn" data-viz="matrix" onclick="setVizMode('matrix')" title="Grid showing who links to whom and shared #tags">Matrix</button>
+        </div>
       </div>
 
-      <!-- Mode-Specific Controls -->
-      <div class="graph-toolbar-group" id="vizSubControls"></div>
+      <!-- Mode-Specific Grouped Control Sections -->
+      <div class="graph-subtoolbar" id="vizSubControls"></div>
     </div>
 
     <svg id="graphSvg"></svg>
@@ -768,7 +777,7 @@ const state = {
   currentNote: null,
   showRaw: false,
   viewMode: "split",
-  vizMode: "force",        // force | bundle | pack | alluvial | matrix
+  vizMode: "force",        // force | disjoint | bundle | pack | alluvial | matrix
   groupBy: "category",
   filterPrefix: "",
   filterProject: "",
@@ -783,6 +792,7 @@ const state = {
   searchHits: null,
   // Mode options
   colorMode: "prefix",     // prefix | project | tag
+  disjointGroup: "island", // island | prefix | project | tag (for Disjoint Force view)
   groupForce: true,        // intra-group cohesion + inter-group separation physics
   showHulls: true,         // d3.polygonHull group hulls in Force view
   hullGroup: "project",    // project | prefix | tag
@@ -863,13 +873,31 @@ function tagColor(tag) {
   return state.tagColors[key];
 }
 
+function islandColor(key) {
+  if (!key || String(key).startsWith("isolated:")) return "#8b949e";
+  const m = String(key).match(/(\d+)$/);
+  const idx = m ? Math.max(0, parseInt(m[1], 10) - 1) : 0;
+  return TAG_PALETTE[idx % TAG_PALETTE.length];
+}
+
+function activeForceGroupKind() {
+  return state.vizMode === "disjoint" ? state.disjointGroup : state.colorMode;
+}
+
+function isForceLikeMode(m = state.vizMode) {
+  return m === "force" || m === "disjoint";
+}
+
 function nodeColor(n) {
-  if (state.colorMode === "project") return projectColor(n.project);
-  if (state.colorMode === "tag") return tagColor(n.primaryTag || (n.tags && n.tags[0]) || "untagged");
+  const kind = (state.vizMode === "disjoint") ? state.disjointGroup : state.colorMode;
+  if (kind === "island") return islandColor(n.islandKey);
+  if (kind === "project") return projectColor(n.project);
+  if (kind === "tag") return tagColor(n.primaryTag || (n.tags && n.tags[0]) || "untagged");
   return PREFIX_COLORS[n.prefix] || "#8b949e";
 }
 
 function groupColor(key, kind) {
+  if (kind === "island") return islandColor(key);
   if (kind === "project") return projectColor(key);
   if (kind === "tag") return tagColor(key);
   return PREFIX_COLORS[key] || "#8b949e";
@@ -1584,7 +1612,7 @@ let gCtx = {
 function setVizMode(mode) {
   state.vizMode = mode;
   hideTooltip();
-  document.querySelectorAll("#vizModeTabs .viz-tab").forEach(b =>
+  document.querySelectorAll("#vizModeTabs [data-viz]").forEach(b =>
     b.classList.toggle("active", b.dataset.viz === mode)
   );
   renderSubControls();
@@ -1596,84 +1624,135 @@ function chkHtml(active, onclickJs, label, title) {
     `<span class="chk-box">✓</span><span>${escHtml(label)}</span></button>`;
 }
 
+function radioSectionHtml(label, ariaLabel, title, buttonsHtml) {
+  return `<div class="tb-section is-radio" role="radiogroup" aria-label="${escAttr(ariaLabel)}">` +
+    `<span class="tb-label" title="${escAttr(title)}">${escHtml(label)}</span>` +
+    `<div class="seg-group">${buttonsHtml}</div></div>`;
+}
+
 function renderSubControls() {
   const bar = document.getElementById("vizSubControls");
   const m = state.vizMode;
   if (m === "force") {
     bar.innerHTML = `
-      <span class="tb-label" title="Choose how nodes are colored and clustered in the diagram">Cluster by:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')" title="Color & cluster notes by Category (arch, dec, con, bug, dom)">Category</button>
-        <button type="button" class="seg-btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')" title="Color & cluster notes by Project">Project</button>
-        <button type="button" class="seg-btn ${state.colorMode === 'tag' ? 'active' : ''}" onclick="setColorMode('tag')" title="Color & cluster notes by primary #Tag">Tag</button>
+      ${radioSectionHtml(
+        "Cluster by:",
+        "Force cluster grouping",
+        "Choose how nodes are colored and clustered in the diagram",
+        `<button type="button" class="seg-btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')" title="Color & cluster notes by Category (arch, dec, con, bug, dom)">Category</button>` +
+        `<button type="button" class="seg-btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')" title="Color & cluster notes by Project">Project</button>` +
+        `<button type="button" class="seg-btn ${state.colorMode === 'tag' ? 'active' : ''}" onclick="setColorMode('tag')" title="Color & cluster notes by primary #Tag">Tag</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Force display toggles">
+        ${chkHtml(state.groupForce, "toggleGroupForce()", "Separate", "Pull same-group notes close together and push different groups apart")}
+        ${chkHtml(state.showHulls, "toggleHulls()", "Outlines", "Draw draggable boundary outlines around each group")}
+        ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Tag links", "Draw dotted links between notes that share a #tag")}
+        ${chkHtml(state.showLabels, "toggleLabels()", "Labels", "Show or hide note ID labels next to nodes")}
       </div>
-      <span class="tb-sep"></span>
-      ${chkHtml(state.groupForce, "toggleGroupForce()", "Separate groups", "Pull same-group notes close together and push different groups apart")}
-      ${chkHtml(state.showHulls, "toggleHulls()", "Group outlines", "Draw draggable boundary outlines around each group")}
-      ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Shared-tag links", "Draw dotted links between notes that share a #tag")}
-      ${chkHtml(state.showLabels, "toggleLabels()", "Note labels", "Show or hide note ID labels next to nodes")}
-      <span class="tb-sep"></span>
-      <button type="button" class="btn" onclick="fitGraph()" title="Zoom and center to fit all visible nodes">⊡ Fit view</button>
-      <button type="button" class="btn" onclick="reheatGraph()" title="Re-run force layout physics">↻ Re-layout</button>
+      <div class="tb-section" role="group" aria-label="Force layout actions">
+        <button type="button" class="btn" onclick="fitGraph()" title="Zoom and center to fit all visible nodes">⊡ Fit</button>
+        <button type="button" class="btn" onclick="reheatGraph()" title="Re-run force layout physics">↻ Re-layout</button>
+      </div>
+    `;
+  } else if (m === "disjoint") {
+    bar.innerHTML = `
+      ${radioSectionHtml(
+        "Cluster by:",
+        "Disjoint force grouping",
+        "Group by topological connected Islands (detached subgraphs) or by Category, Project, or #Tag",
+        `<button type="button" class="seg-btn ${state.disjointGroup === 'island' ? 'active' : ''}" onclick="setDisjointGroup('island')" title="Group & color by connected link subgraphs (Islands) and isolated notes">Islands</button>` +
+        `<button type="button" class="seg-btn ${state.disjointGroup === 'prefix' ? 'active' : ''}" onclick="setDisjointGroup('prefix')" title="Group & color by Category (arch, dec, con, bug, dom)">Category</button>` +
+        `<button type="button" class="seg-btn ${state.disjointGroup === 'project' ? 'active' : ''}" onclick="setDisjointGroup('project')" title="Group & color by Project">Project</button>` +
+        `<button type="button" class="seg-btn ${state.disjointGroup === 'tag' ? 'active' : ''}" onclick="setDisjointGroup('tag')" title="Group & color by primary #Tag">Tag</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Disjoint display toggles">
+        ${chkHtml(state.groupForce, "toggleGroupForce()", "Separate", "Pull group/island members together and push distinct groups apart (with softer cross-group link attraction)")}
+        ${chkHtml(state.showHulls, "toggleHulls()", "Outlines", "Draw draggable boundary outlines around each connected island or group")}
+        ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Tag links", "Include shared-#tag edges in topology")}
+        ${chkHtml(state.showLabels, "toggleLabels()", "Labels", "Show or hide note ID labels next to nodes")}
+      </div>
+      <div class="tb-section" role="group" aria-label="Disjoint layout actions">
+        <button type="button" class="btn" onclick="fitGraph()" title="Zoom and center to fit all detached islands">⊡ Fit</button>
+        <button type="button" class="btn" onclick="reheatGraph()" title="Re-run disjoint force physics">↻ Re-layout</button>
+      </div>
     `;
   } else if (m === "bundle") {
     bar.innerHTML = `
-      <span class="tb-label" title="Choose how notes are grouped around the outer circle">Ring groups:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${state.bundleGroup === 'project' ? 'active' : ''}" onclick="state.bundleGroup='project';renderSubControls();renderVisualization();">Project</button>
-        <button type="button" class="seg-btn ${state.bundleGroup === 'prefix' ? 'active' : ''}" onclick="state.bundleGroup='prefix';renderSubControls();renderVisualization();">Category</button>
+      ${radioSectionHtml(
+        "Ring:",
+        "Edge bundle ring grouping",
+        "Choose how notes are grouped around the outer circle",
+        `<button type="button" class="seg-btn ${state.bundleGroup === 'project' ? 'active' : ''}" onclick="state.bundleGroup='project';renderSubControls();renderVisualization();">Project</button>` +
+        `<button type="button" class="seg-btn ${state.bundleGroup === 'prefix' ? 'active' : ''}" onclick="state.bundleGroup='prefix';renderSubControls();renderVisualization();">Category</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Edge bundle toggles">
+        ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Tag links", "Include connections between notes sharing a #tag")}
       </div>
-      <span class="tb-sep"></span>
-      ${chkHtml(state.showTagEdges, "toggleTagEdges()", "Shared-tag links", "Include connections between notes sharing a #tag")}
-      <span class="tb-sep"></span>
-      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
+      <div class="tb-section" role="group" aria-label="Edge bundle actions">
+        <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit</button>
+      </div>
     `;
   } else if (m === "pack") {
     bar.innerHTML = `
-      <span class="tb-label">Hierarchy:</span>
-      <select class="mini-select" onchange="state.packHierarchy=this.value;renderVisualization();" title="Choose how outer and inner circles are nested">
-        <option value="project-prefix" ${state.packHierarchy === 'project-prefix' ? 'selected' : ''}>Project → Category</option>
-        <option value="prefix-project" ${state.packHierarchy === 'prefix-project' ? 'selected' : ''}>Category → Project</option>
-        <option value="tag" ${state.packHierarchy === 'tag' ? 'selected' : ''}>#Tag Clusters</option>
-      </select>
-      <span class="tb-label">Bubble size:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${state.packMetric === 'degree' ? 'active' : ''}" onclick="state.packMetric='degree';renderSubControls();renderVisualization();" title="Size bubbles by number of links">Links</button>
-        <button type="button" class="seg-btn ${state.packMetric === 'lines' ? 'active' : ''}" onclick="state.packMetric='lines';renderSubControls();renderVisualization();" title="Size bubbles by note line count">Lines</button>
+      ${radioSectionHtml(
+        "Hierarchy:",
+        "Circle pack nesting hierarchy",
+        "Choose how outer and inner circles are nested",
+        `<button type="button" class="seg-btn ${state.packHierarchy === 'project-prefix' ? 'active' : ''}" onclick="state.packHierarchy='project-prefix';renderSubControls();renderVisualization();" title="Outer circles = Project, inner circles = Category">Proj → Cat</button>` +
+        `<button type="button" class="seg-btn ${state.packHierarchy === 'prefix-project' ? 'active' : ''}" onclick="state.packHierarchy='prefix-project';renderSubControls();renderVisualization();" title="Outer circles = Category, inner circles = Project">Cat → Proj</button>` +
+        `<button type="button" class="seg-btn ${state.packHierarchy === 'tag' ? 'active' : ''}" onclick="state.packHierarchy='tag';renderSubControls();renderVisualization();" title="Outer circles = #Tag clusters">#Tags</button>`
+      )}
+      ${radioSectionHtml(
+        "Size:",
+        "Bubble size metric",
+        "Choose what determines each note bubble's size",
+        `<button type="button" class="seg-btn ${state.packMetric === 'degree' ? 'active' : ''}" onclick="state.packMetric='degree';renderSubControls();renderVisualization();" title="Size bubbles by number of links">Links</button>` +
+        `<button type="button" class="seg-btn ${state.packMetric === 'lines' ? 'active' : ''}" onclick="state.packMetric='lines';renderSubControls();renderVisualization();" title="Size bubbles by note line count">Lines</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Circle pack toggles">
+        ${chkHtml(state.showLabels, "toggleLabels()", "Labels", "Show or hide text labels on bubbles")}
       </div>
-      <span class="tb-sep"></span>
-      ${chkHtml(state.showLabels, "toggleLabels()", "Labels", "Show or hide text labels on bubbles")}
-      <span class="tb-sep"></span>
-      <button type="button" class="btn" onclick="if(gCtx.packZoomReset) gCtx.packZoomReset()" title="Zoom all the way back out">⊡ Reset zoom</button>
+      <div class="tb-section" role="group" aria-label="Circle pack actions">
+        <button type="button" class="btn" onclick="if(gCtx.packZoomReset) gCtx.packZoomReset()" title="Zoom all the way back out">⊡ Reset zoom</button>
+      </div>
     `;
   } else if (m === "alluvial") {
     const colMode = state.colorMode === "project" ? "project" : "prefix";
     bar.innerHTML = `
-      <span class="tb-label">Color ribbons by:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${colMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Category</button>
-        <button type="button" class="seg-btn ${colMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Project</button>
+      ${radioSectionHtml(
+        "Color:",
+        "Ribbon color mode",
+        "Color ribbons by note Category or Project",
+        `<button type="button" class="seg-btn ${colMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Category</button>` +
+        `<button type="button" class="seg-btn ${colMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Project</button>`
+      )}
+      ${radioSectionHtml(
+        "Tags:",
+        "Number of tags shown",
+        "Choose how many top #tags appear in the right column",
+        `<button type="button" class="seg-btn ${state.alluvialMaxTags === 16 ? 'active' : ''}" onclick="state.alluvialMaxTags=16;renderSubControls();renderVisualization();">Top 16</button>` +
+        `<button type="button" class="seg-btn ${state.alluvialMaxTags === 40 ? 'active' : ''}" onclick="state.alluvialMaxTags=40;renderSubControls();renderVisualization();">Top 40</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Tag flow actions">
+        <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit</button>
       </div>
-      <span class="tb-label">Tags column:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${state.alluvialMaxTags === 16 ? 'active' : ''}" onclick="state.alluvialMaxTags=16;renderSubControls();renderVisualization();">Top 16</button>
-        <button type="button" class="seg-btn ${state.alluvialMaxTags === 40 ? 'active' : ''}" onclick="state.alluvialMaxTags=40;renderSubControls();renderVisualization();">Top 40</button>
-      </div>
-      <span class="tb-sep"></span>
-      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
     `;
   } else if (m === "matrix") {
     bar.innerHTML = `
-      <span class="tb-label">Sort rows by:</span>
-      <div class="seg-group">
-        <button type="button" class="seg-btn ${state.matrixOrder === 'prefix' ? 'active' : ''}" onclick="state.matrixOrder='prefix';renderSubControls();renderVisualization();">Category</button>
-        <button type="button" class="seg-btn ${state.matrixOrder === 'project' ? 'active' : ''}" onclick="state.matrixOrder='project';renderSubControls();renderVisualization();">Project</button>
-        <button type="button" class="seg-btn ${state.matrixOrder === 'degree' ? 'active' : ''}" onclick="state.matrixOrder='degree';renderSubControls();renderVisualization();" title="Put most-connected notes first">Most linked</button>
+      ${radioSectionHtml(
+        "Sort:",
+        "Matrix row and column order",
+        "Choose how matrix rows and columns are ordered",
+        `<button type="button" class="seg-btn ${state.matrixOrder === 'prefix' ? 'active' : ''}" onclick="state.matrixOrder='prefix';renderSubControls();renderVisualization();">Category</button>` +
+        `<button type="button" class="seg-btn ${state.matrixOrder === 'project' ? 'active' : ''}" onclick="state.matrixOrder='project';renderSubControls();renderVisualization();">Project</button>` +
+        `<button type="button" class="seg-btn ${state.matrixOrder === 'degree' ? 'active' : ''}" onclick="state.matrixOrder='degree';renderSubControls();renderVisualization();" title="Put most-connected notes first">Most linked</button>`
+      )}
+      <div class="tb-section" role="group" aria-label="Matrix toggles">
+        ${chkHtml(state.matrixShowTags, "state.matrixShowTags=!state.matrixShowTags;renderSubControls();renderVisualization();", "Shared-tag cells", "Highlight grid cells where two notes share one or more #tags")}
       </div>
-      <span class="tb-sep"></span>
-      ${chkHtml(state.matrixShowTags, "state.matrixShowTags=!state.matrixShowTags;renderSubControls();renderVisualization();", "Shared-tag cells", "Highlight grid cells where two notes share one or more #tags")}
-      <span class="tb-sep"></span>
-      <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit view</button>
+      <div class="tb-section" role="group" aria-label="Matrix actions">
+        <button type="button" class="btn" onclick="fitCurrentSvg()" title="Reset pan and zoom">⊡ Fit</button>
+      </div>
     `;
   }
 }
@@ -1681,12 +1760,22 @@ function renderSubControls() {
 function renderLegend() {
   const leg = document.getElementById("graphLegend");
   const m = state.vizMode;
+  const effGroup = m === "disjoint" ? state.disjointGroup : state.colorMode;
   let cats = "";
-  if ((m === "force" || m === "alluvial") && state.colorMode === "project") {
+  if (m === "disjoint" && effGroup === "island" && gCtx.componentStats) {
+    const cs = gCtx.componentStats;
+    const islandBadges = (cs.islands || []).slice(0, 6).map(isl =>
+      `<span class="legend-item"><span class="dot" style="background:${islandColor(isl.key)}"></span>${escHtml(isl.label)}</span>`
+    ).join("");
+    const isoBadge = cs.isolatedCount > 0
+      ? `<span class="legend-item"><span class="dot" style="background:#8b949e"></span>${cs.isolatedCount} isolated</span>`
+      : "";
+    cats = islandBadges + isoBadge;
+  } else if ((isForceLikeMode(m) || m === "alluvial") && effGroup === "project") {
     cats = (state.vault?.projects || []).map(p =>
       `<span class="legend-item"><span class="dot" style="background:${projectColor(p.name)}"></span>${escHtml(p.name)}</span>`
     ).join("");
-  } else if (m === "force" && state.colorMode === "tag" && gCtx.groupMeta && gCtx.groupMeta.size) {
+  } else if (isForceLikeMode(m) && effGroup === "tag" && gCtx.groupMeta && gCtx.groupMeta.size) {
     cats = Array.from(gCtx.groupMeta.values()).slice(0, 8).map(g =>
       `<span class="legend-item"><span class="dot" style="background:${tagColor(g.key)}"></span>${escHtml(g.label)}</span>`
     ).join("");
@@ -1710,6 +1799,14 @@ function renderLegend() {
       <span class="legend-item"><span class="legend-line"></span>YAML links:</span>
       <span class="legend-item"><span class="legend-line wiki"></span>inline [[link]]</span>
       ${state.showTagEdges ? '<span class="legend-item"><span class="legend-line tag"></span>shared #tag</span>' : ''}`;
+  } else if (m === "disjoint") {
+    const cs = gCtx.componentStats || { multiCount: 0, isolatedCount: 0 };
+    hint = `Disjoint subgraphs (${cs.multiCount} connected ${cs.multiCount === 1 ? 'island' : 'islands'}, ${cs.isolatedCount} isolated) kept in view via forceX/forceY · Drag any node or outline`;
+    keyExtra = `
+      <span style="color:var(--border-strong)">|</span>
+      <span class="legend-item"><span class="legend-line both"></span>YAML + [[link]]</span>
+      <span class="legend-item"><span class="legend-line"></span>YAML links:</span>
+      <span class="legend-item"><span class="legend-line wiki"></span>inline [[link]]</span>`;
   } else if (m === "bundle") {
     hint = "Hover any note around the ring to spotlight → outgoing & ← incoming links · Click an outer colored ring segment to filter";
     keyExtra = `
@@ -1740,13 +1837,13 @@ function renderLegend() {
 function renderVisualization(softUpdateOnly = false) {
   if (!state.vault || state.viewMode === "reader") return;
   renderLegend();
-  if (softUpdateOnly && state.vizMode === "force" && gCtx.nodeSel) {
+  if (softUpdateOnly && isForceLikeMode() && gCtx.nodeSel) {
     updateForceVisuals();
     return;
   }
   if (gCtx.sim) { gCtx.sim.stop(); gCtx.sim = null; }
   if (gCtx.fallbackTimer) { clearInterval(gCtx.fallbackTimer); gCtx.fallbackTimer = null; }
-  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.groupMeta = null; gCtx.retargetGroups = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null; gCtx.updatePackLabels = null;
+  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.groupMeta = null; gCtx.componentStats = null; gCtx.retargetGroups = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null; gCtx.updatePackLabels = null;
 
   const svgEl = document.getElementById("graphSvg");
   const rect = svgEl.getBoundingClientRect();
@@ -1765,7 +1862,9 @@ function renderVisualization(softUpdateOnly = false) {
   }
 
   if (state.vizMode === "force") {
-    buildForceGraph(svgEl, width, height, baseNodes, baseLinks);
+    buildForceGraph(svgEl, width, height, baseNodes, baseLinks, false);
+  } else if (state.vizMode === "disjoint") {
+    buildDisjointForceGraph(svgEl, width, height, baseNodes, baseLinks);
   } else if (state.vizMode === "bundle") {
     buildEdgeBundling(svgEl, width, height, baseNodes, baseLinks);
   } else if (state.vizMode === "pack") {
@@ -1778,7 +1877,7 @@ function renderVisualization(softUpdateOnly = false) {
 }
 
 function fitCurrentSvg() {
-  if (state.vizMode === "force") { fitGraph(); return; }
+  if (isForceLikeMode()) { fitGraph(); return; }
   if (!window.d3 || !gCtx.svg || !gCtx.zoomBehavior) return;
   gCtx.svg.transition().duration(320).call(gCtx.zoomBehavior.transform, d3.zoomIdentity);
 }
@@ -1826,7 +1925,91 @@ function linkArc(d) {
   return `M${sx.toFixed(1)},${sy.toFixed(1)}A${dr.toFixed(1)},${dr.toFixed(1)} 0 0,1 ${ex.toFixed(1)},${ey.toFixed(1)}`;
 }
 
+function linkStraightEndpoints(d) {
+  const sx = d.source.x || 0, sy = d.source.y || 0;
+  const tx = d.target.x || 0, ty = d.target.y || 0;
+  const dx = tx - sx, dy = ty - sy;
+  const dist = Math.hypot(dx, dy) || 1;
+  const sPad = (d.source.radius || 8);
+  const tPad = (d.target.radius || 8) + (d.kind === "tag" ? 1 : 6);
+  const sRatio = Math.min(0.45, sPad / dist);
+  const tRatio = Math.max(0.5, (dist - tPad) / dist);
+  return {
+    x1: sx + dx * sRatio,
+    y1: sy + dy * sRatio,
+    x2: sx + dx * tRatio,
+    y2: sy + dy * tRatio
+  };
+}
+
+function computeConnectedComponents(nodes, links) {
+  const adj = new Map();
+  nodes.forEach(n => adj.set(n.id, []));
+  links.forEach(l => {
+    const s = typeof l.source === "object" ? l.source.id : l.source;
+    const t = typeof l.target === "object" ? l.target.id : l.target;
+    if (adj.has(s) && adj.has(t)) {
+      adj.get(s).push(t);
+      adj.get(t).push(s);
+    }
+  });
+
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const visited = new Set();
+  const multi = [];
+  const singles = [];
+
+  for (const n of nodes) {
+    if (visited.has(n.id)) continue;
+    const comp = [];
+    const q = [n.id];
+    visited.add(n.id);
+    while (q.length) {
+      const cur = q.shift();
+      const obj = byId.get(cur);
+      if (obj) comp.push(obj);
+      for (const nb of (adj.get(cur) || [])) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          q.push(nb);
+        }
+      }
+    }
+    if (comp.length >= 2) multi.push(comp);
+    else if (comp.length === 1) singles.push(comp[0]);
+  }
+
+  multi.sort((a, b) => b.length - a.length || a[0].id.localeCompare(b[0].id));
+  singles.sort((a, b) => a.id.localeCompare(b.id));
+
+  const islands = [];
+  multi.forEach((comp, idx) => {
+    const key = `island-${idx + 1}`;
+    const label = `Island #${idx + 1} (${comp.length})`;
+    comp.forEach(m => {
+      m.islandKey = key;
+      m.islandLabel = label;
+      m.isIsolated = false;
+    });
+    islands.push({ key, label, count: comp.length });
+  });
+
+  singles.forEach(m => {
+    m.islandKey = `isolated:${m.id}`;
+    m.islandLabel = "isolated";
+    m.isIsolated = true;
+  });
+
+  gCtx.componentStats = {
+    multiCount: multi.length,
+    isolatedCount: singles.length,
+    islands
+  };
+}
+
 function assignForceGroups(nodes, links, width, height, initializePositions = false) {
+  computeConnectedComponents(nodes, links);
+
   const tagFreq = new Map();
   nodes.forEach(n => {
     (n.tags || []).forEach(t => {
@@ -1838,7 +2021,6 @@ function assignForceGroups(nodes, links, width, height, initializePositions = fa
   function pickPrimaryTag(n) {
     const raw = (n.tags || []).filter(Boolean);
     if (!raw.length) return "untagged";
-    // Exclude active filter tags when other tags exist so filtered views still differentiate sub-clusters
     const nonSelected = raw.filter(t => !state.selectedTags.has(normTag(t)));
     const base = nonSelected.length ? nonSelected : raw;
     const nonGlobal = base.filter(t => normTag(t) !== "global");
@@ -1849,10 +2031,13 @@ function assignForceGroups(nodes, links, width, height, initializePositions = fa
     return displayTag(chosen);
   }
 
-  const gKind = state.colorMode; // prefix | project | tag
+  const gKind = activeForceGroupKind(); // island | prefix | project | tag
   nodes.forEach(n => {
     n.primaryTag = pickPrimaryTag(n);
-    if (gKind === "project") {
+    if (gKind === "island") {
+      n.groupKey = n.islandKey;
+      n.groupLabel = n.islandLabel;
+    } else if (gKind === "project") {
       n.groupKey = n.project || "global";
       n.groupLabel = n.groupKey;
     } else if (gKind === "tag") {
@@ -1949,12 +2134,20 @@ function assignForceGroups(nodes, links, width, height, initializePositions = fa
   return meta;
 }
 
-function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
+function buildDisjointForceGraph(svgEl, width, height, baseNodes, baseLinks) {
+  // Observable @d3/disjoint-force-directed-graph/2: straight links, white-stroked circles,
+  // d3.forceX + d3.forceY detached-subgraph positioning, plus group cohesion/separation rules.
+  buildForceGraph(svgEl, width, height, baseNodes, baseLinks, true);
+}
+
+function buildForceGraph(svgEl, width, height, baseNodes, baseLinks, isDisjoint = false) {
   const nodes = baseNodes.map(n => {
     const deg = (n.in_degree || 0) + (n.out_degree || 0);
     return {
       ...n,
-      radius: Math.min(18, 7.5 + Math.sqrt(deg) * 2.6),
+      radius: isDisjoint
+        ? Math.min(15, 6.5 + Math.sqrt(deg) * 2.1)
+        : Math.min(18, 7.5 + Math.sqrt(deg) * 2.6),
       x: 0,
       y: 0
     };
@@ -2013,15 +2206,26 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
   const hullLayer = rootG.append("g").attr("class", "hulls-layer");
   const hullLabelLayer = rootG.append("g").attr("class", "hull-labels-layer");
 
-  const linkSel = rootG.append("g")
-    .selectAll("path")
-    .data(links)
-    .join("path")
-    .attr("class", "link-path")
-    .attr("stroke", d => d.kind === "both" ? "#79c0ff" : (d.kind === "frontmatter" ? "#a371f7" : (d.kind === "tag" ? "#484f58" : "#8b949e")))
-    .attr("stroke-width", d => d.kind === "both" ? 2.1 : (d.kind === "tag" ? 1.1 : 1.5))
-    .attr("stroke-dasharray", d => d.kind === "wikilink" ? "5,3" : (d.kind === "tag" ? "2,3" : null))
-    .attr("marker-end", d => d.kind === "tag" ? null : `url(#arrow-${d.kind})`);
+  const linkGroup = rootG.append("g");
+  const linkSel = isDisjoint
+    ? linkGroup
+        .selectAll("line")
+        .data(links)
+        .join("line")
+        .attr("class", "link-path")
+        .attr("stroke", d => d.kind === "both" ? "#79c0ff" : (d.kind === "frontmatter" ? "#a371f7" : (d.kind === "tag" ? "#484f58" : "#999999")))
+        .attr("stroke-width", d => d.kind === "both" ? 2.2 : (d.kind === "tag" ? 1.1 : 1.5))
+        .attr("stroke-dasharray", d => d.kind === "wikilink" ? "5,3" : (d.kind === "tag" ? "2,3" : null))
+        .attr("marker-end", d => d.kind === "tag" ? null : `url(#arrow-${d.kind})`)
+    : linkGroup
+        .selectAll("path")
+        .data(links)
+        .join("path")
+        .attr("class", "link-path")
+        .attr("stroke", d => d.kind === "both" ? "#79c0ff" : (d.kind === "frontmatter" ? "#a371f7" : (d.kind === "tag" ? "#484f58" : "#8b949e")))
+        .attr("stroke-width", d => d.kind === "both" ? 2.1 : (d.kind === "tag" ? 1.1 : 1.5))
+        .attr("stroke-dasharray", d => d.kind === "wikilink" ? "5,3" : (d.kind === "tag" ? "2,3" : null))
+        .attr("marker-end", d => d.kind === "tag" ? null : `url(#arrow-${d.kind})`);
 
   const nodeSel = rootG.append("g")
     .selectAll("g")
@@ -2036,7 +2240,8 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
   nodeSel.append("circle").attr("class", "node-ring").attr("r", d => d.radius + 4)
     .attr("fill", "none").attr("stroke", "transparent").attr("stroke-width", 2);
   nodeSel.append("circle").attr("class", "node-core").attr("r", d => d.radius)
-    .attr("stroke", "#0d1117").attr("stroke-width", 1.6);
+    .attr("stroke", isDisjoint ? "#ffffff" : "#0d1117")
+    .attr("stroke-width", isDisjoint ? 1.5 : 1.6);
   nodeSel.append("text").attr("class", "node-label")
     .attr("x", d => d.radius + 5).attr("y", 3.5).text(d => d.id);
 
@@ -2079,8 +2284,10 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     const selNote = state.nodesById[state.selectedId];
     const activeGroupKey = gCtx.nodes.find(n => n.id === (gCtx.hoveredId || selNote?.id))?.groupKey || null;
     const hullData = [];
+    const curKind = activeForceGroupKind();
     for (const g of gCtx.groupMeta.values()) {
-      if (g.members.length < 1) continue;
+      // In connected-Islands mode, leave 1-node isolated dots clean without redundant single-node hulls
+      if (g.members.length < 1 || (curKind === "island" && g.members.length < 2)) continue;
       const pts = [];
       g.members.forEach(m => {
         const pad = m.radius + 22;
@@ -2106,7 +2313,7 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     }
 
     hullLayer.selectAll("path")
-      .data(hullData, d => `${state.colorMode}:${d.key}`)
+      .data(hullData, d => `${curKind}:${d.key}`)
       .join(
         enter => {
           const p = enter.append("path")
@@ -2132,7 +2339,7 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
       .text(d => `${d.label} (${d.count} ${d.count === 1 ? "note" : "notes"}) — drag to move group${d.pinned ? ", double-click to unpin" : ""}`);
 
     hullLabelLayer.selectAll("text")
-      .data(hullData, d => `${state.colorMode}:${d.key}`)
+      .data(hullData, d => `${curKind}:${d.key}`)
       .join("text")
       .attr("x", d => d.topPt[0])
       .attr("y", d => d.topPt[1] - 6)
@@ -2232,12 +2439,14 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     return base / Math.sqrt(minDeg);
   }
 
+  const baseXStrength = isDisjoint ? 0.068 : 0.032;
+  const ungroupedXStrength = isDisjoint ? 0.11 : 0.085;
   const linkForce = d3.forceLink(links).id(d => d.id).distance(linkDistance).strength(linkStrength);
   const chargeForce = d3.forceManyBody()
     .strength(() => state.groupForce ? -135 : -320)
-    .distanceMax(state.groupForce ? 240 : Infinity);
-  const xForce = d3.forceX(0).strength(() => state.groupForce ? 0.032 : 0.085);
-  const yForce = d3.forceY(0).strength(() => state.groupForce ? 0.032 : 0.085);
+    .distanceMax(state.groupForce ? 250 : Infinity);
+  const xForce = d3.forceX(0).strength(() => state.groupForce ? baseXStrength : ungroupedXStrength);
+  const yForce = d3.forceY(0).strength(() => state.groupForce ? baseXStrength : ungroupedXStrength);
 
   const sim = d3.forceSimulation(nodes)
     .force("link", linkForce)
@@ -2248,7 +2457,18 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     .force("collide", d3.forceCollide().radius(d => d.radius + 20).iterations(2))
     .on("tick", () => {
       nodes.forEach(n => gCtx.posCache.set(n.id, { x: n.x, y: n.y }));
-      linkSel.attr("d", linkArc);
+      if (isDisjoint) {
+        linkSel.each(function(d) {
+          const ep = linkStraightEndpoints(d);
+          d3.select(this)
+            .attr("x1", ep.x1.toFixed(1))
+            .attr("y1", ep.y1.toFixed(1))
+            .attr("x2", ep.x2.toFixed(1))
+            .attr("y2", ep.y2.toFixed(1));
+        });
+      } else {
+        linkSel.attr("d", linkArc);
+      }
       nodeSel.attr("transform", d => `translate(${d.x.toFixed(1)},${d.y.toFixed(1)})`);
       updateHulls();
     });
@@ -2285,9 +2505,9 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     linkForce.distance(linkDistance).strength(linkStrength);
     chargeForce
       .strength(() => state.groupForce ? -135 : -320)
-      .distanceMax(state.groupForce ? 240 : Infinity);
-    xForce.strength(() => state.groupForce ? 0.032 : 0.085);
-    yForce.strength(() => state.groupForce ? 0.032 : 0.085);
+      .distanceMax(state.groupForce ? 250 : Infinity);
+    xForce.strength(() => state.groupForce ? baseXStrength : ungroupedXStrength);
+    yForce.strength(() => state.groupForce ? baseXStrength : ungroupedXStrength);
     updateForceVisuals();
     sim.alpha(0.92).restart();
   };
@@ -3209,7 +3429,7 @@ function renderOfflineFallbackGraph(svgEl, width, height, baseNodes, baseLinks) 
 /* -------------------- SHARED GRAPH HELPERS & TOOLTIPS -------------------- */
 
 function focusNodeInGraph(noteId) {
-  if (state.vizMode !== "force" || !window.d3 || !gCtx.svg || !gCtx.zoomBehavior) return;
+  if (!isForceLikeMode() || !window.d3 || !gCtx.svg || !gCtx.zoomBehavior) return;
   const target = gCtx.nodes.find(n => n.id === noteId);
   if (!target || typeof target.x !== "number") return;
   gCtx.svg.transition().duration(340).call(
@@ -3246,7 +3466,17 @@ function reheatGraph() { if (gCtx.sim) gCtx.sim.alpha(0.85).restart(); }
 function setColorMode(mode) {
   state.colorMode = mode;
   renderSubControls();
-  if (state.vizMode === "force" && gCtx.retargetGroups) {
+  if (isForceLikeMode() && gCtx.retargetGroups) {
+    gCtx.retargetGroups();
+  } else {
+    renderVisualization();
+  }
+}
+
+function setDisjointGroup(mode) {
+  state.disjointGroup = mode;
+  renderSubControls();
+  if (state.vizMode === "disjoint" && gCtx.retargetGroups) {
     gCtx.retargetGroups();
   } else {
     renderVisualization();
@@ -3256,7 +3486,7 @@ function setColorMode(mode) {
 function toggleGroupForce() {
   state.groupForce = !state.groupForce;
   renderSubControls();
-  if (state.vizMode === "force" && gCtx.retargetGroups) {
+  if (isForceLikeMode() && gCtx.retargetGroups) {
     gCtx.retargetGroups();
   } else {
     renderVisualization();
@@ -3278,7 +3508,7 @@ function toggleTagEdges() {
 function toggleLabels() {
   state.showLabels = !state.showLabels;
   renderSubControls();
-  if (state.vizMode === "force") {
+  if (isForceLikeMode()) {
     updateForceVisuals();
   } else if (state.vizMode === "pack") {
     if (gCtx.updatePackLabels) gCtx.updatePackLabels();
@@ -3340,7 +3570,7 @@ function hideTooltip() {
 async function selectNote(noteId, panGraph = false) {
   state.selectedId = noteId;
   renderTree();
-  if (state.vizMode === "force") {
+  if (isForceLikeMode()) {
     updateForceVisuals();
     if (panGraph && state.nodesById[noteId]) focusNodeInGraph(noteId);
   } else if (state.vizMode === "pack") {
@@ -3524,7 +3754,7 @@ async function copyCurrentNote() {
 
 function setViewMode(mode) {
   state.viewMode = mode;
-  document.querySelectorAll(".view-modes .btn").forEach(b =>
+  document.querySelectorAll(".view-modes [data-view]").forEach(b =>
     b.classList.toggle("active", b.dataset.view === mode)
   );
   document.getElementById("graphPane").classList.toggle("hidden", mode === "reader");

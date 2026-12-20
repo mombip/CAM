@@ -68,7 +68,7 @@ CAM/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
 │   ├── cam_recall.py                # Zero-dep BM25F + 1-hop wikilink + optional QMD hybrid CLI
-│   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + 5 D3 Graph/Group Views + Reader)
+│   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + 6 D3 Graph/Group Views + Reader)
 │   ├── cam_ui_html.py               # Self-contained frontend for CAM Memory Navigator
 │   ├── cam_git.py                   # Automatic vault Git commits & remote backup/sync CLI
 │   ├── cam_hook.py                  # Dual-agent lifecycle hook (Claude Code & Antigravity)
@@ -262,29 +262,34 @@ hints on every diagram):
   multi-tag `AND` `Tags` with type-ahead `+ Add tag` picker) decoupled from
   **Group List By** (`[Category | Project | Tag]`), with pinned `Vault Core`
   (`handoff-current.md` <60L and `INDEX.md` <100L) and instant BM25F search.
-- **5 Switchable D3.js Relation, Tag & Group Visualizations:**
-  1. **Force (`Force` + Group Separation Physics & Draggable Convex Hulls):**
-     *Disjoint force-directed layout* with group clustering & inter-group
-     repulsion (`forceGroupCluster`) keeps items in the active grouping
-     (**Category**, **Project**, or **Tags**) cohesive while pushing distinct
-     groups apart and keeping cross-group relational link attractions softer;
-     *curved directed arcs* distinguish YAML `links:` (solid), inline
+- **6 Switchable D3.js Relation, Tag & Group Visualizations** (with grouped
+  radio-switch capsules vs `☑` overlay toggles):
+  1. **Force (`Force` — Curved Arcs & Group Separation):** *Curved directed arcs*
+     (*Mobile Patent Suits*) distinguish YAML `links:` (solid), inline
      `[[note-id]]` wikilinks (dashed), dual links (highlighted), and optional
-     shared-tag edges, and draggable **Convex Cluster Hulls** (`d3.polygonHull`)
-     let you drag whole groups interactively.
-  2. **Hierarchical Edge Bundling (`Edge Bundle`):** Radial `d3.cluster` ring
+     shared-tag edges, while `forceGroupCluster` pulls active groups
+     (**Category**, **Project**, or **Tag**) together, separates distinct groups,
+     keeps cross-group relational attractions softer, and renders draggable
+     **Convex Cluster Outlines** (`d3.polygonHull`).
+  2. **Disjoint Force (`Disjoint` — Observable `@d3/disjoint-force-directed-graph/2`):**
+     Straight directed `<line>` edges, classic white-stroked circles, and
+     `d3.forceX` + `d3.forceY` positioning forces that keep detached connected
+     subgraphs (**Islands**) and standalone isolated notes framed in the
+     viewport, supporting the same group cohesion/separation rules across
+     **Islands**, **Category**, **Project**, or **Tag**.
+  3. **Hierarchical Edge Bundling (`Edge Bundle`):** Radial `d3.cluster` ring
      grouped by **Project** or **Category** (`d3.arc` outer segments) with
      `d3.curveBundle.beta(0.85)` B-spline splines color-coded by direction
      (`→` outgoing cyan, `←` incoming backlink green, `↔` bidirectional gold).
-  3. **Zoomable Circle Packing (`Circle Pack`):** Nested `d3.pack` bubbles with
+  4. **Zoomable Circle Packing (`Circle Pack`):** Nested `d3.pack` bubbles with
      smooth `d3.interpolateZoom` drill-down across `Project → Category`,
      `Category → Project`, or `#Tag Clusters`, sized by link degree or line
      count, plus cross-cluster link arcs overlaid on hover/selection.
-  4. **Alluvial Tag & Group Flow (`Tag Flow`):** 3-column Sankey/Alluvial ribbon
+  5. **Alluvial Tag & Group Flow (`Tag Flow`):** 3-column Sankey/Alluvial ribbon
      diagram (`Projects ⇄ Notes ⇄ #Tags`) tracing how projects fan into atomic
      notes and shared `#tags`, with full pathway hover highlighting and
      click-to-filter.
-  5. **Adjacency & Shared-Tag Matrix (`Matrix`):** *Les Misérables*-style `N × N`
+  6. **Adjacency & Shared-Tag Matrix (`Matrix`):** *Les Misérables*-style `N × N`
      co-occurrence grid reorderable by **Category**, **Project**, or **Links**,
      revealing dense link blocks alongside shared `#tag` overlap.
 - **Markdown Content Reader & Backlinks Inspector:** Line-budget gauge
