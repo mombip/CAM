@@ -96,6 +96,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 3px 8px; border-radius: 999px; white-space: nowrap;
   }
   .stat-pill b { color: var(--text); font-weight: 600; }
+  .stat-pill.filtered {
+    border-color: rgba(227, 179, 65, 0.65);
+    background: rgba(227, 179, 65, 0.12);
+    color: #f2cc60;
+  }
+  .stat-pill.filtered b { color: #ffffff; }
   .view-modes {
     display: flex; align-items: center; gap: 3px;
     background: var(--bg-canvas); padding: 3px; border-radius: 6px; border: 1px solid var(--border);
@@ -120,7 +126,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   /* Left Sidebar */
   .sidebar {
-    width: 295px; min-width: 225px; max-width: 440px;
+    width: 312px; min-width: 240px; max-width: 440px;
     background: var(--bg-panel); border-right: 1px solid var(--border);
     display: flex; flex-direction: column; flex-shrink: 0;
   }
@@ -155,17 +161,97 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .tree-controls {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 10px; border-bottom: 1px solid var(--border); gap: 6px;
+    padding: 6px 10px; border-bottom: 1px solid var(--border); gap: 5px; flex-wrap: wrap;
   }
-  .group-tabs { display: flex; gap: 3px; }
+  .group-tabs { display: flex; gap: 3px; flex-shrink: 0; }
   .gtab {
-    font-size: 11px; padding: 2px 7px; border-radius: 4px; cursor: pointer;
+    font-size: 11px; padding: 2px 6px; border-radius: 4px; cursor: pointer;
     background: transparent; border: 1px solid transparent; color: var(--text-muted);
+    white-space: nowrap;
   }
   .gtab.active { background: var(--bg-elev); border-color: var(--border-strong); color: var(--text); }
+  .gtab.has-tag-filter { color: #79c0ff; border-color: rgba(88, 166, 255, 0.45); }
   .proj-select {
     background: var(--bg-canvas); border: 1px solid var(--border);
-    border-radius: 4px; padding: 2px 5px; font-size: 11px; max-width: 115px;
+    border-radius: 4px; padding: 2px 4px; font-size: 11px; max-width: 92px;
+  }
+  .tag-drawer-btn {
+    font-family: var(--font-mono); font-size: 10.8px; padding: 2px 6px; border-radius: 4px;
+    cursor: pointer; background: var(--bg-canvas); border: 1px solid var(--border); color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .tag-drawer-btn:hover { border-color: var(--accent); color: var(--text); }
+  .tag-drawer-btn.active {
+    background: var(--bg-active); border-color: var(--accent); color: #fff; font-weight: 600;
+  }
+  .tag-drawer {
+    display: none; flex-direction: column; gap: 6px;
+    padding: 7px 10px; border-bottom: 1px solid var(--border);
+    background: #14161b; max-height: 165px; overflow-y: auto; flex-shrink: 0;
+  }
+  .tag-drawer.open { display: flex; }
+  .tag-drawer-hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: var(--text-muted);
+  }
+  .tag-drawer-cloud { display: flex; flex-wrap: wrap; gap: 4px; }
+
+  /* Pinned Active Filter Strip (Left Sidebar & Right Reader Header) */
+  .filter-strip {
+    display: none; flex-wrap: wrap; align-items: center; gap: 5px;
+    border-left: 3px solid var(--c-dom);
+    background: rgba(227, 179, 65, 0.08);
+    flex-shrink: 0;
+  }
+  .filter-strip.visible { display: flex; }
+  .sidebar .filter-strip {
+    padding: 6px 9px; border-bottom: 1px solid var(--border);
+  }
+  .reader-header .filter-strip {
+    padding: 5px 9px; border-radius: 5px;
+    border: 1px solid rgba(227, 179, 65, 0.32); border-left-width: 3px;
+  }
+  .filter-strip-label {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.4px; color: var(--c-dom); margin-right: 2px; white-space: nowrap;
+  }
+  .active-filter-chip {
+    font-family: var(--font-mono); font-size: 10.8px; font-weight: 600;
+    padding: 2px 7px; border-radius: 999px; cursor: pointer;
+    background: rgba(88, 166, 255, 0.22); border: 1px solid var(--accent); color: #ffffff;
+    display: inline-flex; align-items: center; gap: 4px; line-height: 1.3;
+  }
+  .active-filter-chip:hover {
+    background: rgba(248, 81, 73, 0.22); border-color: var(--c-bug);
+  }
+  .active-filter-chip.lacking {
+    border-style: dashed; opacity: 0.78;
+  }
+  .active-filter-chip .chip-x { font-size: 10px; opacity: 0.82; }
+  .outside-filter-badge {
+    font-size: 10.3px; font-weight: 600; color: var(--c-dom);
+    background: rgba(227, 179, 65, 0.14); border: 1px solid rgba(227, 179, 65, 0.4);
+    padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  }
+  .filter-clear-btn {
+    margin-left: auto; font-size: 10.5px; padding: 1px 7px; border-radius: 4px;
+    cursor: pointer; background: var(--bg-elev); border: 1px solid var(--border-strong);
+    color: var(--text-muted); white-space: nowrap;
+  }
+  .filter-clear-btn:hover { color: #fff; border-color: var(--c-bug); background: rgba(248, 81, 73, 0.16); }
+
+  .tree-group.tag-selected > .tree-group-hdr {
+    background: rgba(88, 166, 255, 0.14); color: #ffffff;
+    border: 1px solid rgba(88, 166, 255, 0.4);
+  }
+  .tree-tag-btn {
+    font-family: var(--font-mono); font-size: 10px; padding: 1px 6px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--bg-canvas); color: var(--text-muted);
+    cursor: pointer; flex-shrink: 0;
+  }
+  .tree-tag-btn:hover { border-color: var(--accent); color: #fff; }
+  .tree-tag-btn.active {
+    background: rgba(88, 166, 255, 0.25); border-color: var(--accent); color: #fff; font-weight: 700;
   }
 
   .tree-scroll { flex: 1; overflow-y: auto; padding: 6px 6px 16px; }
@@ -282,11 +368,21 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .budget-fill { height: 100%; background: var(--c-con); transition: width 0.2s; }
   .props-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
   .tag-chip, .src-chip {
-    font-family: var(--font-mono); font-size: 10.8px; padding: 2px 7px;
+    font-family: var(--font-mono); font-size: 10.8px; padding: 2px 8px;
     border-radius: 999px; cursor: pointer;
     background: var(--bg-canvas); border: 1px solid var(--border); color: var(--text-muted);
+    display: inline-flex; align-items: center; gap: 4px; line-height: 1.35;
   }
-  .tag-chip:hover { border-color: var(--accent); color: var(--text); }
+  .tag-chip:hover { border-color: var(--accent); color: var(--text); background: var(--bg-hover); }
+  .tag-chip.active {
+    background: rgba(88, 166, 255, 0.24);
+    border-color: var(--accent);
+    color: #ffffff;
+    font-weight: 700;
+    box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.36);
+  }
+  .tag-chip .tag-cnt { font-size: 9.8px; color: var(--text-dim); }
+  .tag-chip.active .tag-cnt { color: #cfe8ff; }
   .src-chip { cursor: default; border-radius: 4px; color: #a5d6ff; }
   .reader-scroll { flex: 1; overflow-y: auto; padding: 16px 20px 28px; }
 
@@ -397,12 +493,18 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="group-tabs">
         <button class="gtab active" data-group="category" onclick="setGroupBy('category')">Category</button>
         <button class="gtab" data-group="project" onclick="setGroupBy('project')">Project</button>
-        <button class="gtab" data-group="tag" onclick="setGroupBy('tag')">Tags</button>
+        <button class="gtab" id="gtabTag" data-group="tag" onclick="setGroupBy('tag')">Tags</button>
       </div>
-      <select id="projectSelect" class="proj-select" onchange="onProjectChange()">
-        <option value="">All projects</option>
-      </select>
+      <div style="display:flex;align-items:center;gap:4px;min-width:0;">
+        <button type="button" id="btnTagDrawer" class="tag-drawer-btn" data-action="toggle-tag-drawer"
+                title="Browse & toggle #tag filters">#Tags ▾</button>
+        <select id="projectSelect" class="proj-select" onchange="onProjectChange()">
+          <option value="">All projects</option>
+        </select>
+      </div>
     </div>
+    <div id="leftFilterStrip" class="filter-strip" aria-live="polite"></div>
+    <div id="tagDrawer" class="tag-drawer"></div>
     <div class="tree-scroll" id="treeContainer"></div>
   </aside>
 
@@ -442,6 +544,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="budget-bar"><div class="budget-fill" id="readerBudgetFill" style="width:0%"></div></div>
         <span id="readerUpdated" style="margin-left:auto;"></span>
       </div>
+      <div id="rightFilterStrip" class="filter-strip" aria-live="polite"></div>
       <div class="props-bar" id="readerProps"></div>
     </div>
     <div class="reader-scroll">
@@ -488,7 +591,10 @@ const state = {
   groupBy: "category",
   filterPrefix: "",
   filterProject: "",
-  filterTag: "",
+  selectedTags: new Set(), // normalized lowercase tag keys (AND drill-down)
+  tagLabels: new Map(),    // normalized lowercase key -> canonical display tag
+  tagDrawerOpen: false,
+  hashInitialized: false,
   searchQuery: "",
   searchHits: null,
   // Mode options
@@ -514,6 +620,44 @@ function escHtml(s) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function escAttr(s) {
+  return escHtml(s).replace(/'/g, "&#39;");
+}
+
+function normTag(t) {
+  return String(t ?? "").trim().replace(/^#+/, "").toLowerCase();
+}
+
+function displayTag(t) {
+  const k = normTag(t);
+  return state.tagLabels.get(k) || String(t ?? "").trim().replace(/^#+/, "");
+}
+
+function isTagSelected(t) {
+  return state.selectedTags.has(normTag(t));
+}
+
+function hasActiveFilters() {
+  return Boolean(state.filterPrefix || state.filterProject || state.selectedTags.size > 0);
+}
+
+function noteMatchesSelectedTags(n) {
+  if (!state.selectedTags.size) return true;
+  const nSet = new Set((n.tags || []).map(normTag));
+  for (const req of state.selectedTags) {
+    if (!nSet.has(req)) return false;
+  }
+  return true;
+}
+
+function noteMatchesAllFilters(n) {
+  if (!n) return false;
+  if (state.filterPrefix && n.prefix !== state.filterPrefix) return false;
+  if (state.filterProject && n.project !== state.filterProject) return false;
+  if (!noteMatchesSelectedTags(n)) return false;
+  return true;
 }
 
 function projectColor(proj) {
@@ -547,20 +691,66 @@ function groupColor(key, kind) {
   return PREFIX_COLORS[key] || "#8b949e";
 }
 
-/* -------------------- DATA FETCHING -------------------- */
+/* -------------------- DATA FETCHING & FILTER SYNC -------------------- */
+
+function readFilterHash() {
+  const raw = (window.location.hash || "").replace(/^#/, "");
+  if (!raw) return;
+  const params = new URLSearchParams(raw);
+  const pfx = params.get("prefix") || "";
+  if (["arch", "dec", "con", "bug", "dom"].includes(pfx)) state.filterPrefix = pfx;
+  const proj = params.get("project") || "";
+  if (proj) state.filterProject = proj;
+  const tagsParam = params.get("tags") || "";
+  if (tagsParam) {
+    tagsParam.split(",").map(normTag).filter(Boolean).forEach(k => state.selectedTags.add(k));
+  }
+}
+
+function writeFilterHash() {
+  const params = new URLSearchParams();
+  if (state.filterPrefix) params.set("prefix", state.filterPrefix);
+  if (state.filterProject) params.set("project", state.filterProject);
+  if (state.selectedTags.size) {
+    params.set("tags", Array.from(state.selectedTags).map(displayTag).join(","));
+  }
+  const next = params.toString();
+  const target = next ? `#${next}` : (window.location.pathname + window.location.search);
+  try { window.history.replaceState(null, "", target); } catch (_) {}
+}
 
 async function reloadVault(keepSelection = true) {
   const res = await fetch("/api/vault");
   const data = await res.json();
   state.vault = data;
   state.nodesById = {};
-  (data.nodes || []).forEach(n => { state.nodesById[n.id] = n; });
+  state.tagLabels = new Map();
+
+  (data.tags || []).forEach(t => {
+    const name = typeof t === "string" ? t : t.name;
+    const k = normTag(name);
+    if (k && !state.tagLabels.has(k)) state.tagLabels.set(k, name);
+  });
+  (data.nodes || []).forEach(n => {
+    state.nodesById[n.id] = n;
+    (n.tags || []).forEach(t => {
+      const k = normTag(t);
+      if (k && !state.tagLabels.has(k)) state.tagLabels.set(k, t);
+    });
+  });
+
+  if (!state.hashInitialized) {
+    state.hashInitialized = true;
+    readFilterHash();
+  }
+
+  // Prune any selected tags or project that no longer exist in the vault
+  for (const k of Array.from(state.selectedTags)) {
+    if (!state.tagLabels.has(k)) state.selectedTags.delete(k);
+  }
 
   document.getElementById("vaultPathBadge").textContent = data.vault_path || "~/.cam";
   document.getElementById("vaultPathBadge").title = data.vault_path || "";
-  document.getElementById("statNotes").textContent = (data.nodes || []).length;
-  document.getElementById("statLinks").textContent = (data.links || []).length;
-  document.getElementById("statTags").textContent = (data.tags || []).length;
   document.getElementById("statProjects").textContent = (data.projects || []).length;
   const g = data.git || {};
   document.getElementById("statGit").textContent = g.active
@@ -571,7 +761,7 @@ async function reloadVault(keepSelection = true) {
   const prev = state.filterProject;
   sel.innerHTML = `<option value="">All projects (${(data.projects || []).length})</option>` +
     (data.projects || []).map(p =>
-      `<option value="${escHtml(p.name)}">${escHtml(p.name)} (${p.count})</option>`
+      `<option value="${escAttr(p.name)}">${escHtml(p.name)} (${p.count})</option>`
     ).join("");
   if (prev && (data.projects || []).some(p => p.name === prev)) {
     sel.value = prev;
@@ -579,8 +769,8 @@ async function reloadVault(keepSelection = true) {
     state.filterProject = "";
   }
 
-  renderTree();
   renderSubControls();
+  onFiltersChanged(true);
   renderVisualization();
 
   const target = (keepSelection && state.selectedId) ? state.selectedId : "handoff-current.md";
@@ -595,13 +785,33 @@ document.getElementById("searchInput").addEventListener("input", (e) => {
   searchTimer = setTimeout(() => runSearch(q), 130);
 });
 document.getElementById("searchInput").addEventListener("keydown", (e) => {
-  if (e.key === "Escape") clearSearch();
+  if (e.key === "Escape") {
+    if (e.target.value) {
+      e.stopPropagation();
+      clearSearch();
+    } else if (hasActiveFilters()) {
+      e.stopPropagation();
+      clearAllFilters();
+    }
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (document.activeElement === document.getElementById("searchInput") && state.searchQuery) return;
+  if (state.tagDrawerOpen) {
+    state.tagDrawerOpen = false;
+    onFiltersChanged(true);
+  } else if (hasActiveFilters()) {
+    clearAllFilters();
+  }
 });
 
 async function runSearch(q) {
   state.searchQuery = q;
   if (!q) {
     state.searchHits = null;
+    updateTopbarStats();
     renderTree();
     renderVisualization(true);
     return;
@@ -619,6 +829,7 @@ async function runSearch(q) {
     }
   });
   state.searchHits = map;
+  updateTopbarStats();
   renderTree();
   renderVisualization(true);
 }
@@ -628,28 +839,56 @@ function clearSearch() {
   document.getElementById("searchClear").style.display = "none";
   state.searchQuery = "";
   state.searchHits = null;
-  state.filterTag = "";
+  updateTopbarStats();
   renderTree();
-  renderVisualization();
+  renderVisualization(true);
 }
 
-/* -------------------- FILTERS & TREE -------------------- */
+/* -------------------- UNIFIED FILTERS, STRIPS, TAG DRAWER & TREE -------------------- */
+
+document.addEventListener("click", (e) => {
+  const actEl = e.target.closest("[data-action]");
+  if (!actEl) return;
+  const action = actEl.dataset.action;
+  if (action === "toggle-tag") {
+    e.stopPropagation();
+    toggleTagFilter(actEl.dataset.tag || "", e.altKey);
+  } else if (action === "remove-tag") {
+    e.stopPropagation();
+    const k = normTag(actEl.dataset.tag || "");
+    if (k && state.selectedTags.has(k)) {
+      state.selectedTags.delete(k);
+      onFiltersChanged();
+    }
+  } else if (action === "clear-prefix") {
+    e.stopPropagation();
+    state.filterPrefix = "";
+    onFiltersChanged();
+  } else if (action === "clear-project") {
+    e.stopPropagation();
+    state.filterProject = "";
+    onFiltersChanged();
+  } else if (action === "clear-filters") {
+    e.stopPropagation();
+    clearAllFilters();
+  } else if (action === "toggle-tag-drawer") {
+    e.stopPropagation();
+    state.tagDrawerOpen = !state.tagDrawerOpen;
+    onFiltersChanged(true);
+  }
+});
 
 document.getElementById("prefixPills").addEventListener("click", (e) => {
   const btn = e.target.closest(".fpill");
   if (!btn) return;
-  state.filterPrefix = btn.dataset.prefix || "";
-  document.querySelectorAll("#prefixPills .fpill").forEach(b =>
-    b.classList.toggle("active", b === btn)
-  );
-  renderTree();
-  renderVisualization();
+  const next = btn.dataset.prefix || "";
+  state.filterPrefix = (next && state.filterPrefix === next) ? "" : next;
+  onFiltersChanged();
 });
 
 function onProjectChange() {
   state.filterProject = document.getElementById("projectSelect").value;
-  renderTree();
-  renderVisualization();
+  onFiltersChanged();
 }
 
 function setGroupBy(mode) {
@@ -664,24 +903,223 @@ function setGroupBy(mode) {
   }
 }
 
-function filterByTag(tag) {
-  state.filterTag = (state.filterTag === tag) ? "" : tag;
-  renderTree();
-  renderVisualization();
+function toggleTagFilter(rawTag, exclusive = false) {
+  const k = normTag(rawTag);
+  if (!k) return;
+  if (!state.tagLabels.has(k)) {
+    state.tagLabels.set(k, String(rawTag).trim().replace(/^#+/, ""));
+  }
+  if (exclusive) {
+    if (state.selectedTags.size === 1 && state.selectedTags.has(k)) {
+      state.selectedTags.clear();
+    } else {
+      state.selectedTags = new Set([k]);
+    }
+  } else if (state.selectedTags.has(k)) {
+    state.selectedTags.delete(k);
+  } else {
+    state.selectedTags.add(k);
+  }
+  onFiltersChanged();
+}
+
+function filterByTag(tag, exclusive = false) {
+  toggleTagFilter(tag, exclusive);
+}
+
+function clearAllFilters() {
+  state.filterPrefix = "";
+  state.filterProject = "";
+  state.selectedTags.clear();
+  onFiltersChanged();
 }
 
 function filteredBaseNodes() {
   if (!state.vault) return [];
-  return (state.vault.nodes || []).filter(n => {
-    if (state.filterPrefix && n.prefix !== state.filterPrefix) return false;
-    if (state.filterProject && n.project !== state.filterProject) return false;
-    if (state.filterTag && !(n.tags || []).includes(state.filterTag)) return false;
-    return true;
-  });
+  return (state.vault.nodes || []).filter(noteMatchesAllFilters);
 }
 
 function visibleNodes() {
   return filteredBaseNodes().filter(n => !state.searchHits || state.searchHits.has(n.id));
+}
+
+function updateTopbarStats() {
+  if (!state.vault) return;
+  const totalNotes = (state.vault.nodes || []).length;
+  const totalLinks = (state.vault.links || []).length;
+  const totalTags = (state.vault.tags || []).length;
+  const visNodes = visibleNodes();
+  const visIds = new Set(visNodes.map(n => n.id));
+  const visLinks = (state.vault.links || []).filter(l => visIds.has(l.source) && visIds.has(l.target)).length;
+  const narrowed = hasActiveFilters() || Boolean(state.searchHits);
+
+  const notesEl = document.getElementById("statNotes");
+  const linksEl = document.getElementById("statLinks");
+  const tagsEl  = document.getElementById("statTags");
+
+  notesEl.textContent = narrowed ? `${visNodes.length} / ${totalNotes}` : `${totalNotes}`;
+  linksEl.textContent = narrowed ? `${visLinks} / ${totalLinks}` : `${totalLinks}`;
+  tagsEl.textContent  = state.selectedTags.size
+    ? `${state.selectedTags.size} / ${totalTags}`
+    : `${totalTags}`;
+
+  notesEl.parentElement.classList.toggle("filtered", narrowed);
+  linksEl.parentElement.classList.toggle("filtered", narrowed);
+  tagsEl.parentElement.classList.toggle("filtered", state.selectedTags.size > 0);
+}
+
+function buildFilterStripHtml(isRightPane) {
+  if (!hasActiveFilters() || !state.vault) return "";
+  const totalNotes = (state.vault.nodes || []).length;
+  const matchCount = filteredBaseNodes().length;
+  const cur = isRightPane ? state.currentNote : null;
+  const curTags = new Set(((cur && cur.tags) || []).map(normTag));
+  const curIsNote = Boolean(cur && state.nodesById[cur.id]);
+  const curMatches = curIsNote ? noteMatchesAllFilters(state.nodesById[cur.id]) : false;
+
+  const chips = [];
+  if (state.filterPrefix) {
+    chips.push(
+      `<button type="button" class="active-filter-chip" data-action="clear-prefix" title="Remove category filter '${escAttr(state.filterPrefix)}'">` +
+      `<span>cat:${escHtml(state.filterPrefix)}</span><span class="chip-x">✕</span></button>`
+    );
+  }
+  if (state.filterProject) {
+    chips.push(
+      `<button type="button" class="active-filter-chip" data-action="clear-project" title="Remove project filter '${escAttr(state.filterProject)}'">` +
+      `<span>proj:${escHtml(state.filterProject)}</span><span class="chip-x">✕</span></button>`
+    );
+  }
+  for (const k of state.selectedTags) {
+    const disp = displayTag(k);
+    const lacks = Boolean(isRightPane && cur && !curTags.has(k));
+    const title = lacks
+      ? `Active filter #${disp} (not on open note) — click to remove`
+      : `Active filter #${disp} — click to remove`;
+    chips.push(
+      `<button type="button" class="active-filter-chip ${lacks ? 'lacking' : ''}" data-action="remove-tag" data-tag="${escAttr(k)}" title="${escAttr(title)}">` +
+      `<span>✓ #${escHtml(disp)}</span><span class="chip-x">✕</span></button>`
+    );
+  }
+
+  const outsideHtml = (isRightPane && cur && !curMatches)
+    ? `<span class="outside-filter-badge" title="Currently open file does not match all active filters">${curIsNote ? "Note outside filter" : "Core file (unfiltered)"}</span>`
+    : "";
+  const clearLabel = chips.length > 1 ? "Clear all" : "Clear";
+  return `<span class="filter-strip-label">Filter (${matchCount}/${totalNotes}):</span>` +
+    chips.join("") +
+    outsideHtml +
+    `<button type="button" class="filter-clear-btn" data-action="clear-filters" title="Clear all active filters (Esc)">${clearLabel}</button>`;
+}
+
+function renderFilterStrips() {
+  const active = hasActiveFilters();
+  const leftEl = document.getElementById("leftFilterStrip");
+  const rightEl = document.getElementById("rightFilterStrip");
+  if (leftEl) {
+    leftEl.classList.toggle("visible", active);
+    leftEl.innerHTML = active ? buildFilterStripHtml(false) : "";
+  }
+  if (rightEl) {
+    rightEl.classList.toggle("visible", active);
+    rightEl.innerHTML = active ? buildFilterStripHtml(true) : "";
+  }
+}
+
+function computeFacetedTagCounts() {
+  // Count tag occurrences across notes matching current prefix+project+selectedTags (AND drill-down)
+  const pool = (state.vault?.nodes || []).filter(n => {
+    if (state.filterPrefix && n.prefix !== state.filterPrefix) return false;
+    if (state.filterProject && n.project !== state.filterProject) return false;
+    return noteMatchesSelectedTags(n);
+  });
+  const counts = new Map();
+  pool.forEach(n => {
+    const seen = new Set();
+    (n.tags || []).forEach(t => {
+      const k = normTag(t);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    });
+  });
+  // Ensure every selected tag appears even if count dropped to 0
+  for (const k of state.selectedTags) {
+    if (!counts.has(k)) counts.set(k, 0);
+  }
+  return counts;
+}
+
+function renderTagDrawer() {
+  const drawer = document.getElementById("tagDrawer");
+  const btn = document.getElementById("btnTagDrawer");
+  const gtabTag = document.getElementById("gtabTag");
+  const selCount = state.selectedTags.size;
+
+  if (gtabTag) {
+    gtabTag.textContent = selCount > 0 ? `Tags (${selCount})` : "Tags";
+    gtabTag.classList.toggle("has-tag-filter", selCount > 0);
+  }
+  if (btn) {
+    btn.textContent = selCount > 0
+      ? `#Tags (${selCount}) ${state.tagDrawerOpen ? "▴" : "▾"}`
+      : `#Tags ${state.tagDrawerOpen ? "▴" : "▾"}`;
+    btn.classList.toggle("active", state.tagDrawerOpen || selCount > 0);
+  }
+  if (!drawer) return;
+  drawer.classList.toggle("open", state.tagDrawerOpen);
+  if (!state.tagDrawerOpen || !state.vault) {
+    drawer.innerHTML = "";
+    return;
+  }
+
+  const faceted = computeFacetedTagCounts();
+  const allKeys = Array.from(state.tagLabels.keys());
+  // Selected tags pinned first, then co-occurring tags (count > 0) sorted by count, then remaining tags dimmed
+  allKeys.sort((a, b) => {
+    const sa = state.selectedTags.has(a) ? 1 : 0;
+    const sb = state.selectedTags.has(b) ? 1 : 0;
+    if (sa !== sb) return sb - sa;
+    const ca = faceted.get(a) || 0;
+    const cb = faceted.get(b) || 0;
+    if (ca !== cb) return cb - ca;
+    return a.localeCompare(b);
+  });
+
+  const chipsHtml = allKeys.map(k => {
+    const active = state.selectedTags.has(k);
+    const cnt = faceted.get(k) || 0;
+    const disp = displayTag(k);
+    const dimStyle = (!active && cnt === 0) ? 'style="opacity:0.42;"' : "";
+    return `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(k)}" aria-pressed="${active}" ${dimStyle} title="${active ? 'Remove' : 'Add'} #${escAttr(disp)} filter (${cnt} matching notes; Alt+click for exclusive)">` +
+      `<span>${active ? '✓ ' : ''}#${escHtml(disp)}</span>` +
+      `<span class="tag-cnt">${cnt}</span>` +
+      `${active ? '<span style="font-size:9.5px;">✕</span>' : ''}</button>`;
+  }).join("");
+
+  drawer.innerHTML = `
+    <div class="tag-drawer-hdr">
+      <span>Click tags to drill down (AND) · Alt+click for single tag</span>
+      ${selCount ? `<button type="button" class="filter-clear-btn" data-action="clear-filters">Clear (${selCount})</button>` : ""}
+    </div>
+    <div class="tag-drawer-cloud">${chipsHtml}</div>
+  `;
+}
+
+function onFiltersChanged(skipViz = false) {
+  document.querySelectorAll("#prefixPills .fpill").forEach(b =>
+    b.classList.toggle("active", (b.dataset.prefix || "") === state.filterPrefix)
+  );
+  const sel = document.getElementById("projectSelect");
+  if (sel && sel.value !== state.filterProject) sel.value = state.filterProject;
+
+  writeFilterHash();
+  updateTopbarStats();
+  renderFilterStrips();
+  renderTagDrawer();
+  renderTree();
+  if (!skipViz) renderVisualization();
+  if (state.currentNote) renderCurrentNote();
 }
 
 function lineClass(lines, max) {
@@ -694,24 +1132,18 @@ function renderTree() {
   const box = document.getElementById("treeContainer");
   if (!state.vault) { box.innerHTML = ""; return; }
   let html = "";
-  if (state.filterTag) {
-    html += `<div style="padding:4px 8px 8px;display:flex;align-items:center;justify-content:space-between;">
-      <span style="font-size:11px;color:var(--accent);">Tag filter: <b>#${escHtml(state.filterTag)}</b></span>
-      <button class="btn" style="padding:1px 6px;font-size:10.5px;" onclick="filterByTag('${escHtml(state.filterTag)}')">Clear</button>
-    </div>`;
-  }
 
   const specials = state.vault.special || [];
   if (specials.length) {
     html += `<div class="tree-group">
       <div class="tree-group-hdr" onclick="this.parentElement.classList.toggle('collapsed')">
         <span class="tree-group-left"><span class="caret">▼</span><span class="dot dot-core"></span>Vault Core</span>
-        <span class="tree-count">${specials.length}</span>
+        <span class="tree-count" title="Always pinned regardless of note filters">${specials.length}</span>
       </div>
       <div class="tree-items">
         ${specials.map(sp => `
           <div class="tree-item ${state.selectedId === sp.id ? 'selected' : ''}"
-               onclick="selectNote('${escHtml(sp.id)}', true)">
+               onclick="selectNote('${escAttr(sp.id)}', true)">
             <div class="tree-item-main">
               <div class="tree-item-title"><span class="dot dot-core"></span>${escHtml(sp.id)}</div>
               <div class="tree-item-sub">${escHtml(sp.summary)}</div>
@@ -740,44 +1172,69 @@ function renderTree() {
   } else {
     nodes.forEach(n => {
       const tags = (n.tags && n.tags.length) ? n.tags : ["untagged"];
+      const seenNorm = new Set();
       tags.forEach(t => {
-        if (!groups.has(t)) groups.set(t, []);
-        groups.get(t).push(n);
+        const nk = normTag(t) || "untagged";
+        if (seenNorm.has(nk)) return;
+        seenNorm.add(nk);
+        const disp = nk === "untagged" ? "untagged" : displayTag(nk);
+        if (!groups.has(disp)) groups.set(disp, []);
+        groups.get(disp).push(n);
       });
     });
   }
 
   const entries = Array.from(groups.entries()).filter(([, arr]) => arr.length > 0);
-  if (state.groupBy !== "category") {
+  if (state.groupBy === "tag") {
+    // Pin selected tags to the very top so active tag filters are immediately visible, then sort by count
+    entries.sort((a, b) => {
+      const sa = isTagSelected(a[0]) ? 1 : 0;
+      const sb = isTagSelected(b[0]) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return b[1].length - a[1].length || a[0].localeCompare(b[0]);
+    });
+  } else if (state.groupBy === "project") {
     entries.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   }
 
   if (!entries.length) {
-    html += `<div style="padding:18px 12px;color:var(--text-dim);text-align:center;">No matching notes.</div>`;
+    html += `<div style="padding:16px 12px;color:var(--text-muted);text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;">
+      <div>No notes match ${hasActiveFilters() ? "the active filters" : "your search"}.</div>
+      ${hasActiveFilters() ? `<button type="button" class="btn" data-action="clear-filters">Clear active filters</button>` : ""}
+    </div>`;
   }
 
   for (const [gKey, items] of entries) {
+    const isTagGroup = state.groupBy === "tag" && gKey !== "untagged";
+    const tagSel = isTagGroup && isTagSelected(gKey);
     const label = state.groupBy === "category"
       ? (PREFIX_LABELS[gKey] || gKey)
-      : (state.groupBy === "tag" ? `#${gKey}` : gKey);
+      : (state.groupBy === "tag" ? `${tagSel ? "✓ " : ""}#${gKey}` : gKey);
     const dotStyle = state.groupBy === "category"
       ? `background:${PREFIX_COLORS[gKey] || '#8b949e'}`
-      : (state.groupBy === "project" ? `background:${projectColor(gKey)}` : `background:#8b949e`);
+      : (state.groupBy === "project" ? `background:${projectColor(gKey)}` : `background:${tagColor(gKey)}`);
 
-    html += `<div class="tree-group">
+    const tagBtnHtml = isTagGroup
+      ? `<button type="button" class="tree-tag-btn ${tagSel ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(gKey)}" aria-pressed="${tagSel}" title="${tagSel ? 'Remove' : 'Filter by'} #${escAttr(gKey)}">${tagSel ? '✓ Filtered' : 'Filter'}</button>`
+      : "";
+
+    html += `<div class="tree-group ${tagSel ? 'tag-selected' : ''}">
       <div class="tree-group-hdr" onclick="this.parentElement.classList.toggle('collapsed')">
         <span class="tree-group-left">
           <span class="caret">▼</span>
           <span class="dot" style="${dotStyle}"></span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(label)}</span>
         </span>
-        <span class="tree-count">${items.length}</span>
+        <span style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          ${tagBtnHtml}
+          <span class="tree-count">${items.length}</span>
+        </span>
       </div>
       <div class="tree-items">
         ${items.map(n => {
           const hitWhy = state.searchHits ? state.searchHits.get(n.id) : "";
           return `<div class="tree-item ${state.selectedId === n.id ? 'selected' : ''} ${hitWhy ? 'search-hit' : ''}"
-                       onclick="selectNote('${escHtml(n.id)}', true)">
+                       onclick="selectNote('${escAttr(n.id)}', true)">
             <div class="tree-item-main">
               <div class="tree-item-title">
                 <span class="dot dot-${escHtml(n.prefix)}"></span>
@@ -804,6 +1261,7 @@ let gCtx = {
   nodes: [],
   links: [],
   adj: new Map(),
+  posCache: new Map(),
   hoveredId: null,
   width: 800,
   height: 600,
@@ -982,9 +1440,11 @@ function computeSharedTagLinks(nodes, existingPairs) {
   const tagMap = new Map();
   nodes.forEach(n => {
     (n.tags || []).forEach(t => {
-      if (t === "global" || t.length < 2) return;
-      if (!tagMap.has(t)) tagMap.set(t, []);
-      tagMap.get(t).push(n.id);
+      const nk = normTag(t);
+      if (!nk || nk === "global" || nk.length < 2 || state.selectedTags.has(nk)) return;
+      const disp = displayTag(nk);
+      if (!tagMap.has(disp)) tagMap.set(disp, []);
+      tagMap.get(disp).push(n.id);
     });
   });
   const extra = [];
@@ -1018,15 +1478,24 @@ function linkArc(d) {
 function assignForceGroups(nodes, links, width, height, initializePositions = false) {
   const tagFreq = new Map();
   nodes.forEach(n => {
-    (n.tags || []).forEach(t => tagFreq.set(t, (tagFreq.get(t) || 0) + 1));
+    (n.tags || []).forEach(t => {
+      const nk = normTag(t);
+      if (nk) tagFreq.set(nk, (tagFreq.get(nk) || 0) + 1);
+    });
   });
 
   function pickPrimaryTag(n) {
     const raw = (n.tags || []).filter(Boolean);
     if (!raw.length) return "untagged";
-    const nonGlobal = raw.filter(t => t !== "global");
-    const pool = nonGlobal.length ? nonGlobal : raw;
-    return pool.slice().sort((a, b) => (tagFreq.get(b) - tagFreq.get(a)) || a.localeCompare(b))[0];
+    // Exclude active filter tags when other tags exist so filtered views still differentiate sub-clusters
+    const nonSelected = raw.filter(t => !state.selectedTags.has(normTag(t)));
+    const base = nonSelected.length ? nonSelected : raw;
+    const nonGlobal = base.filter(t => normTag(t) !== "global");
+    const pool = nonGlobal.length ? nonGlobal : base;
+    const chosen = pool.slice().sort((a, b) =>
+      ((tagFreq.get(normTag(b)) || 0) - (tagFreq.get(normTag(a)) || 0)) || a.localeCompare(b)
+    )[0];
+    return displayTag(chosen);
   }
 
   const gKind = state.colorMode; // prefix | project | tag
@@ -1110,10 +1579,17 @@ function assignForceGroups(nodes, links, width, height, initializePositions = fa
     });
     if (initializePositions) {
       members.forEach((m, j) => {
-        const aLocal = j * 2.39996;
-        const rLocal = members.length === 1 ? 0 : 14 * Math.sqrt(j + 1);
-        m.x = ax + Math.cos(aLocal) * rLocal;
-        m.y = ay + Math.sin(aLocal) * rLocal;
+        const cached = gCtx.posCache.get(m.id);
+        if (cached && Number.isFinite(cached.x) && Number.isFinite(cached.y)) {
+          m.x = cached.x;
+          m.y = cached.y;
+          m._fromCache = true;
+        } else {
+          const aLocal = j * 2.39996;
+          const rLocal = members.length === 1 ? 0 : 14 * Math.sqrt(j + 1);
+          m.x = ax + Math.cos(aLocal) * rLocal;
+          m.y = ay + Math.sin(aLocal) * rLocal;
+        }
       });
     }
   });
@@ -1420,10 +1896,14 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
     .force("y", yForce)
     .force("collide", d3.forceCollide().radius(d => d.radius + 20).iterations(2))
     .on("tick", () => {
+      nodes.forEach(n => gCtx.posCache.set(n.id, { x: n.x, y: n.y }));
       linkSel.attr("d", linkArc);
       nodeSel.attr("transform", d => `translate(${d.x.toFixed(1)},${d.y.toFixed(1)})`);
       updateHulls();
     });
+  if (nodes.length && nodes.every(n => n._fromCache)) {
+    sim.alpha(0.52);
+  }
 
   nodeSel.call(
     d3.drag()
@@ -1597,12 +2077,10 @@ function buildEdgeBundling(svgEl, width, height, baseNodes, baseLinks) {
     .on("click", (_, d) => {
       if (gField === "project") {
         state.filterProject = (state.filterProject === d.key) ? "" : d.key;
-        document.getElementById("projectSelect").value = state.filterProject;
       } else {
         state.filterPrefix = (state.filterPrefix === d.key) ? "" : d.key;
       }
-      renderTree();
-      renderVisualization();
+      onFiltersChanged();
     });
   arcGroup.append("title").text(d => `${gField}: ${d.key} (${d.count} notes — click to filter)`);
 
@@ -1715,10 +2193,17 @@ function buildCirclePacking(svgEl, width, height, baseNodes, baseLinks) {
   if (state.packHierarchy === "tag") {
     const tagGroups = new Map();
     baseNodes.forEach(n => {
-      const tags = (n.tags && n.tags.length) ? n.tags : ["untagged"];
+      const raw = (n.tags && n.tags.length) ? n.tags : ["untagged"];
+      const nonSelected = raw.filter(t => !state.selectedTags.has(normTag(t)));
+      const tags = nonSelected.length ? nonSelected : raw;
+      const seen = new Set();
       tags.forEach(t => {
-        if (!tagGroups.has(t)) tagGroups.set(t, []);
-        tagGroups.get(t).push({ name: n.id, note: n, value: valFn(n), tag: t });
+        const nk = normTag(t) || "untagged";
+        if (seen.has(nk)) return;
+        seen.add(nk);
+        const disp = nk === "untagged" ? "untagged" : displayTag(nk);
+        if (!tagGroups.has(disp)) tagGroups.set(disp, []);
+        tagGroups.get(disp).push({ name: n.id, note: n, value: valFn(n), tag: disp });
       });
     });
     hierData = {
@@ -1940,18 +2425,32 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     a.id.localeCompare(b.id)
   );
 
-  // 3. Top Tags column
+  // 3. Top Tags column (pin any selected filter tags at top so they never slice out)
   const tagMap = new Map();
   notes.forEach(n => {
+    const seen = new Set();
     (n.tags || []).forEach(t => {
-      tagMap.set(t, (tagMap.get(t) || 0) + 1);
+      const nk = normTag(t);
+      if (!nk || seen.has(nk)) return;
+      seen.add(nk);
+      const disp = displayTag(nk);
+      tagMap.set(disp, (tagMap.get(disp) || 0) + 1);
     });
   });
+  for (const k of state.selectedTags) {
+    const disp = displayTag(k);
+    if (!tagMap.has(disp)) tagMap.set(disp, 0);
+  }
   const tags = Array.from(tagMap.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, state.alluvialMaxTags)
+    .sort((a, b) => {
+      const sa = isTagSelected(a[0]) ? 1 : 0;
+      const sb = isTagSelected(b[0]) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return b[1] - a[1] || a[0].localeCompare(b[0]);
+    })
+    .slice(0, Math.max(state.alluvialMaxTags, state.selectedTags.size))
     .map(([name, count]) => ({ id: name, count }));
-  const tagSet = new Set(tags.map(t => t.id));
+  const tagSet = new Set(tags.map(t => normTag(t.id)));
 
   function layoutColumn(items, weightFn, minBarH = 14, gap = 6) {
     const n = items.length;
@@ -2000,14 +2499,16 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
       });
     }
     (n.tags || []).forEach(t => {
-      if (!tagSet.has(t)) return;
-      const tNode = tagById.get(t);
+      const nk = normTag(t);
+      if (!tagSet.has(nk)) return;
+      const disp = displayTag(nk);
+      const tNode = tagById.get(disp);
       if (nNode && tNode) {
         ribbons.push({
           kind: "note-tag",
           proj: n.project || "global",
           note: nNode.id,
-          tag: t,
+          tag: disp,
           x0: colX[1] + 68, y0: nNode.cy,
           x1: colX[2] - 10, y1: tNode.cy,
           color: nodeColor(n)
@@ -2086,8 +2587,7 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     .on("mouseleave", () => { hoverFilter = null; updateFlowHighlight(); })
     .on("click", (_, d) => {
       state.filterProject = (state.filterProject === d.id) ? "" : d.id;
-      document.getElementById("projectSelect").value = state.filterProject;
-      renderTree(); renderVisualization();
+      onFiltersChanged();
     });
 
   projG.append("rect")
@@ -2136,16 +2636,21 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     .style("cursor", "pointer")
     .on("mouseenter", (_, d) => { hoverFilter = { type: "tag", id: d.id }; updateFlowHighlight(); })
     .on("mouseleave", () => { hoverFilter = null; updateFlowHighlight(); })
-    .on("click", (_, d) => filterByTag(d.id));
+    .on("click", (event, d) => toggleTagFilter(d.id, event.altKey));
 
   tagG.append("rect")
     .attr("x", -8).attr("width", 16).attr("height", d => d.h).attr("rx", 4)
-    .attr("fill", d => state.filterTag === d.id ? "#e3b341" : "#388bfd");
+    .attr("fill", d => isTagSelected(d.id) ? "#e3b341" : "#388bfd")
+    .attr("stroke", d => isTagSelected(d.id) ? "#ffffff" : "none")
+    .attr("stroke-width", d => isTagSelected(d.id) ? 1.5 : 0);
   tagG.append("text")
     .attr("x", 14).attr("y", d => d.h / 2).attr("dy", "0.35em")
     .attr("text-anchor", "start")
-    .attr("fill", "#c9d1d9").style("font-family", "var(--font-mono)").style("font-size", "11px")
-    .text(d => `#${d.id} (${d.count})`);
+    .attr("fill", d => isTagSelected(d.id) ? "#ffffff" : "#c9d1d9")
+    .style("font-family", "var(--font-mono)")
+    .style("font-size", "11px")
+    .style("font-weight", d => isTagSelected(d.id) ? "700" : "400")
+    .text(d => `${isTagSelected(d.id) ? "✓ " : ""}#${d.id} (${d.count})`);
 
   updateFlowHighlight();
 }
@@ -2192,11 +2697,13 @@ function buildAdjacencyMatrix(svgEl, width, height, baseNodes, baseLinks) {
   const cells = [];
   for (let r = 0; r < n; r++) {
     const nr = ordered[r];
-    const rTags = new Set(nr.tags || []);
+    const rTags = new Set((nr.tags || []).map(normTag).filter(k => k && !state.selectedTags.has(k)));
     for (let c = 0; c < n; c++) {
       const nc = ordered[c];
       const direct = linkLookup.get(`${nr.id}->${nc.id}`) || null;
-      const shared = (r === c) ? [] : (nc.tags || []).filter(t => rTags.has(t));
+      const shared = (r === c)
+        ? []
+        : Array.from(new Set((nc.tags || []).map(normTag).filter(k => rTags.has(k)))).map(displayTag);
       cells.push({ r, c, nr, nc, direct, shared });
     }
   }
@@ -2502,6 +3009,7 @@ async function selectNote(noteId, panGraph = false) {
   }
   state.currentNote = data;
   renderCurrentNote();
+  renderFilterStrips();
 }
 
 function renderInlineMd(text) {
@@ -2589,13 +3097,24 @@ function renderCurrentNote() {
   document.getElementById("readerUpdated").textContent = n.updated ? `updated ${n.updated}` : "";
 
   const props = [];
+  const faceted = hasActiveFilters() ? computeFacetedTagCounts() : null;
   (n.tags || []).forEach(t => {
-    props.push(`<span class="tag-chip" onclick="filterByTag('${escHtml(t)}')" title="Filter by #${escHtml(t)}">#${escHtml(t)}</span>`);
+    const active = isTagSelected(t);
+    const cnt = faceted ? (faceted.get(normTag(t)) ?? "") : "";
+    const title = active
+      ? `Active filter #${t} — click to remove (Alt+click: only this tag)`
+      : `Filter by #${t}${cnt !== "" ? ` (${cnt} matching)` : ""} (Alt+click: only this tag)`;
+    props.push(
+      `<button type="button" class="tag-chip ${active ? 'active' : ''}" data-action="toggle-tag" data-tag="${escAttr(t)}" aria-pressed="${active}" title="${escAttr(title)}">` +
+      `<span>${active ? '✓ ' : ''}#${escHtml(t)}</span>` +
+      `${active ? '<span style="font-size:9.5px;">✕</span>' : ''}</button>`
+    );
   });
   (n.source_files || []).forEach(sf => {
     props.push(`<span class="src-chip" title="Source file">${escHtml(sf)}</span>`);
   });
   document.getElementById("readerProps").innerHTML = props.join("");
+  renderFilterStrips();
 
   const contentBox = document.getElementById("readerContent");
   contentBox.innerHTML = state.showRaw

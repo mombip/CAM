@@ -980,6 +980,11 @@ class TestCamUiNavigatorService(unittest.TestCase):
                     "d3.pack",
                     "buildAlluvialTagFlow",
                     "buildAdjacencyMatrix",
+                    "leftFilterStrip",
+                    "rightFilterStrip",
+                    "onFiltersChanged",
+                    "toggleTagFilter",
+                    "selectedTags",
                 ):
                     self.assertIn(marker, html)
 

@@ -256,9 +256,11 @@ CAM includes a zero-dependency local web service (`http://127.0.0.1:8788`) for
 browsing your `~/.cam/` knowledge vault visually in **Split**, **Canvas**, or
 **Reader** mode:
 
-- **Collapsible Structure Tree:** Group memories by **Category** (`arch-`,
-  `dec-`, `con-`, `bug-`, `dom-`), **Project**, or **Tags**, with pinned
-  `handoff-current.md` (<60L) and `INDEX.md` (<100L) plus instant BM25F search.
+- **Collapsible Structure Tree & Faceted Multi-Tag Filtering:** Group memories
+  by **Category** (`arch-`, `dec-`, `con-`, `bug-`, `dom-`), **Project**, or
+  **Tags**, with pinned `handoff-current.md` (<60L) and `INDEX.md` (<100L),
+  instant BM25F search, `#Tags ▾` faceted quick-picker, and pinned active-filter
+  strips in both the left sidebar and right reader header.
 - **5 Switchable D3.js Relation, Tag & Group Visualizations:**
   1. **Force (`Force` + Group Separation Physics & Draggable Convex Hulls):**
      *Disjoint force-directed layout* with group clustering & inter-group
