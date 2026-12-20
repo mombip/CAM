@@ -457,6 +457,15 @@ def install_global(
                 dry_run=dry_run,
             )
         )
+        marketplace_src = REPO_ROOT / ".claude-plugin" / "marketplace.json"
+        if marketplace_src.is_file():
+            actions.append(
+                _write_text(
+                    claude_plugin_root / ".claude-plugin" / "marketplace.json",
+                    marketplace_src.read_text(encoding="utf-8"),
+                    dry_run=dry_run,
+                )
+            )
         actions.append(
             _write_text(
                 claude_plugin_root / "skills" / "cam" / "SKILL.md",
