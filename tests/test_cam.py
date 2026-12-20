@@ -970,6 +970,8 @@ class TestCamUiNavigatorService(unittest.TestCase):
                     "linkArc",
                     "polygonHull",
                     "buildForceGraph",
+                    "forceGroupCluster",
+                    "assignForceGroups",
                     "buildEdgeBundling",
                     "curveBundle",
                     "buildCirclePacking",

@@ -471,6 +471,11 @@ const PROJECT_PALETTE = [
   "#3fb950", "#d2a8ff", "#e3b341", "#f78166", "#39c5cf",
   "#56d364", "#bc8cff", "#ffa657", "#ff7b72", "#79c0ff"
 ];
+const TAG_PALETTE = [
+  "#58a6ff", "#3fb950", "#d2a8ff", "#e3b341", "#f78166",
+  "#39c5cf", "#ff7b72", "#79c0ff", "#56d364", "#ffa657",
+  "#bc8cff", "#f2cc60"
+];
 
 const state = {
   vault: null,
@@ -487,9 +492,10 @@ const state = {
   searchQuery: "",
   searchHits: null,
   // Mode options
-  colorMode: "prefix",     // prefix | project
+  colorMode: "prefix",     // prefix | project | tag
+  groupForce: true,        // intra-group cohesion + inter-group separation physics
   showHulls: true,         // d3.polygonHull group hulls in Force view
-  hullGroup: "project",    // project | prefix
+  hullGroup: "project",    // project | prefix | tag
   showTagEdges: false,
   showLabels: true,
   bundleGroup: "project",  // project | prefix
@@ -498,7 +504,8 @@ const state = {
   alluvialMaxTags: 16,
   matrixOrder: "prefix",   // prefix | project | degree
   matrixShowTags: true,
-  projectColors: {}
+  projectColors: {},
+  tagColors: {}
 };
 
 function escHtml(s) {
@@ -518,13 +525,26 @@ function projectColor(proj) {
   return state.projectColors[proj];
 }
 
+function tagColor(tag) {
+  const key = tag || "untagged";
+  if (key === "untagged") return "#8b949e";
+  if (!state.tagColors[key]) {
+    const idx = Object.keys(state.tagColors).length % TAG_PALETTE.length;
+    state.tagColors[key] = TAG_PALETTE[idx];
+  }
+  return state.tagColors[key];
+}
+
 function nodeColor(n) {
   if (state.colorMode === "project") return projectColor(n.project);
+  if (state.colorMode === "tag") return tagColor(n.primaryTag || (n.tags && n.tags[0]) || "untagged");
   return PREFIX_COLORS[n.prefix] || "#8b949e";
 }
 
 function groupColor(key, kind) {
-  return kind === "project" ? projectColor(key) : (PREFIX_COLORS[key] || "#8b949e");
+  if (kind === "project") return projectColor(key);
+  if (kind === "tag") return tagColor(key);
+  return PREFIX_COLORS[key] || "#8b949e";
 }
 
 /* -------------------- DATA FETCHING -------------------- */
@@ -638,6 +658,10 @@ function setGroupBy(mode) {
     b.classList.toggle("active", b.dataset.group === mode)
   );
   renderTree();
+  const mapped = mode === "project" ? "project" : (mode === "tag" ? "tag" : "prefix");
+  if (state.vizMode === "force" && state.colorMode !== mapped) {
+    setColorMode(mapped, false);
+  }
 }
 
 function filterByTag(tag) {
@@ -802,9 +826,12 @@ function renderSubControls() {
   const m = state.vizMode;
   if (m === "force") {
     bar.innerHTML = `
-      <button class="btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Color: Category</button>
-      <button class="btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Color: Project</button>
-      <button class="btn ${state.showHulls ? 'active' : ''}" onclick="toggleHulls()" title="Convex cluster hulls (d3.polygonHull)">Hulls</button>
+      <span style="font-size:11px;color:var(--text-muted);padding:0 3px;">Group:</span>
+      <button class="btn ${state.colorMode === 'prefix' ? 'active' : ''}" onclick="setColorMode('prefix')">Category</button>
+      <button class="btn ${state.colorMode === 'project' ? 'active' : ''}" onclick="setColorMode('project')">Project</button>
+      <button class="btn ${state.colorMode === 'tag' ? 'active' : ''}" onclick="setColorMode('tag')">Tags</button>
+      <button class="btn ${state.groupForce ? 'active' : ''}" onclick="toggleGroupForce()" title="Pull group items together & separate distinct groups">Separate</button>
+      <button class="btn ${state.showHulls ? 'active' : ''}" onclick="toggleHulls()" title="Draggable convex cluster hulls (d3.polygonHull)">Hulls</button>
       <button class="btn ${state.showTagEdges ? 'active' : ''}" onclick="toggleTagEdges()">Tag Edges</button>
       <button class="btn ${state.showLabels ? 'active' : ''}" onclick="toggleLabels()">Labels</button>
       <button class="btn" onclick="fitGraph()" title="Fit all nodes">⊡ Fit</button>
@@ -854,18 +881,24 @@ function renderSubControls() {
 function renderLegend() {
   const leg = document.getElementById("graphLegend");
   const m = state.vizMode;
-  const useProjLegend = (m === "force" || m === "alluvial") && state.colorMode === "project";
-  const cats = useProjLegend
-    ? (state.vault?.projects || []).map(p =>
-        `<span class="legend-item"><span class="dot" style="background:${projectColor(p.name)}"></span>${escHtml(p.name)}</span>`
-      ).join("")
-    : `
-    <span class="legend-item"><span class="dot dot-arch"></span>arch</span>
-    <span class="legend-item"><span class="dot dot-dec"></span>dec</span>
-    <span class="legend-item"><span class="dot dot-con"></span>con</span>
-    <span class="legend-item"><span class="dot dot-bug"></span>bug</span>
-    <span class="legend-item"><span class="dot dot-dom"></span>dom</span>
-  `;
+  let cats = "";
+  if ((m === "force" || m === "alluvial") && state.colorMode === "project") {
+    cats = (state.vault?.projects || []).map(p =>
+      `<span class="legend-item"><span class="dot" style="background:${projectColor(p.name)}"></span>${escHtml(p.name)}</span>`
+    ).join("");
+  } else if (m === "force" && state.colorMode === "tag" && gCtx.groupMeta && gCtx.groupMeta.size) {
+    cats = Array.from(gCtx.groupMeta.values()).slice(0, 8).map(g =>
+      `<span class="legend-item"><span class="dot" style="background:${tagColor(g.key)}"></span>${escHtml(g.label)}</span>`
+    ).join("");
+  } else {
+    cats = `
+      <span class="legend-item"><span class="dot dot-arch"></span>arch</span>
+      <span class="legend-item"><span class="dot dot-dec"></span>dec</span>
+      <span class="legend-item"><span class="dot dot-con"></span>con</span>
+      <span class="legend-item"><span class="dot dot-bug"></span>bug</span>
+      <span class="legend-item"><span class="dot dot-dom"></span>dom</span>
+    `;
+  }
   if (m === "force") {
     leg.innerHTML = `${cats}
       <span style="color:var(--border-strong)">|</span>
@@ -904,7 +937,7 @@ function renderVisualization(softUpdateOnly = false) {
   }
   if (gCtx.sim) { gCtx.sim.stop(); gCtx.sim = null; }
   if (gCtx.fallbackTimer) { clearInterval(gCtx.fallbackTimer); gCtx.fallbackTimer = null; }
-  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null; gCtx.updatePackLabels = null;
+  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.groupMeta = null; gCtx.retargetGroups = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null; gCtx.updatePackLabels = null;
 
   const svgEl = document.getElementById("graphSvg");
   const rect = svgEl.getBoundingClientRect();
@@ -982,22 +1015,134 @@ function linkArc(d) {
   return `M${sx.toFixed(1)},${sy.toFixed(1)}A${dr.toFixed(1)},${dr.toFixed(1)} 0 0,1 ${ex.toFixed(1)},${ey.toFixed(1)}`;
 }
 
+function assignForceGroups(nodes, links, width, height, initializePositions = false) {
+  const tagFreq = new Map();
+  nodes.forEach(n => {
+    (n.tags || []).forEach(t => tagFreq.set(t, (tagFreq.get(t) || 0) + 1));
+  });
+
+  function pickPrimaryTag(n) {
+    const raw = (n.tags || []).filter(Boolean);
+    if (!raw.length) return "untagged";
+    const nonGlobal = raw.filter(t => t !== "global");
+    const pool = nonGlobal.length ? nonGlobal : raw;
+    return pool.slice().sort((a, b) => (tagFreq.get(b) - tagFreq.get(a)) || a.localeCompare(b))[0];
+  }
+
+  const gKind = state.colorMode; // prefix | project | tag
+  nodes.forEach(n => {
+    n.primaryTag = pickPrimaryTag(n);
+    if (gKind === "project") {
+      n.groupKey = n.project || "global";
+      n.groupLabel = n.groupKey;
+    } else if (gKind === "tag") {
+      n.groupKey = n.primaryTag;
+      n.groupLabel = `#${n.primaryTag}`;
+    } else {
+      n.groupKey = n.prefix || "arch";
+      n.groupLabel = n.groupKey;
+    }
+  });
+
+  const byGrp = d3.group(nodes, d => d.groupKey);
+  const baseOrder = Array.from(byGrp.entries())
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .map(([k]) => k);
+
+  // Order groups around the ring so cross-linked groups sit adjacent
+  const crossWeight = new Map();
+  const nodeGrp = new Map(nodes.map(n => [n.id, n.groupKey]));
+  links.forEach(l => {
+    const sId = typeof l.source === "object" ? l.source.id : l.source;
+    const tId = typeof l.target === "object" ? l.target.id : l.target;
+    const ga = nodeGrp.get(sId), gb = nodeGrp.get(tId);
+    if (ga && gb && ga !== gb) {
+      const pair = ga < gb ? `${ga}||${gb}` : `${gb}||${ga}`;
+      crossWeight.set(pair, (crossWeight.get(pair) || 0) + 1);
+    }
+  });
+
+  const orderedKeys = [];
+  const remaining = new Set(baseOrder);
+  while (remaining.size) {
+    if (!orderedKeys.length) {
+      const first = baseOrder.find(k => remaining.has(k));
+      orderedKeys.push(first);
+      remaining.delete(first);
+    } else {
+      const prev = orderedKeys[orderedKeys.length - 1];
+      let bestK = null, bestW = -1;
+      for (const cand of baseOrder) {
+        if (!remaining.has(cand)) continue;
+        const pair = prev < cand ? `${prev}||${cand}` : `${cand}||${prev}`;
+        const w = crossWeight.get(pair) || 0;
+        if (w > bestW) { bestW = w; bestK = cand; }
+      }
+      orderedKeys.push(bestK);
+      remaining.delete(bestK);
+    }
+  }
+
+  const G = orderedKeys.length;
+  const ringR = (G <= 1 || !state.groupForce)
+    ? 0
+    : Math.min(Math.max(165, Math.min(width, height) * 0.38), 110 + G * 24);
+
+  const meta = new Map();
+  orderedKeys.forEach((key, idx) => {
+    const members = byGrp.get(key) || [];
+    const angle = (idx / Math.max(1, G)) * Math.PI * 2 - Math.PI / 2;
+    const ax = G <= 1 ? 0 : Math.cos(angle) * ringR;
+    const ay = G <= 1 ? 0 : Math.sin(angle) * ringR;
+    const rad = 40 + 28 * Math.sqrt(members.length);
+    meta.set(key, {
+      key,
+      kind: gKind,
+      label: members[0]?.groupLabel || key,
+      members,
+      rad,
+      ax,
+      ay,
+      cx: ax,
+      cy: ay,
+      pinned: false,
+      dragging: false
+    });
+    if (initializePositions) {
+      members.forEach((m, j) => {
+        const aLocal = j * 2.39996;
+        const rLocal = members.length === 1 ? 0 : 14 * Math.sqrt(j + 1);
+        m.x = ax + Math.cos(aLocal) * rLocal;
+        m.y = ay + Math.sin(aLocal) * rLocal;
+      });
+    }
+  });
+
+  gCtx.groupMeta = meta;
+  return meta;
+}
+
 function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
-  const nodes = baseNodes.map((n, idx) => {
+  const nodes = baseNodes.map(n => {
     const deg = (n.in_degree || 0) + (n.out_degree || 0);
-    const angle = (idx / Math.max(1, baseNodes.length)) * Math.PI * 2;
-    const r0 = Math.min(width, height) * 0.18;
     return {
       ...n,
       radius: Math.min(18, 7.5 + Math.sqrt(deg) * 2.6),
-      x: Math.cos(angle) * r0,
-      y: Math.sin(angle) * r0
+      x: 0,
+      y: 0
     };
   });
 
   const pairSet = new Set(baseLinks.map(l => `${l.source}->${l.target}`));
   const links = baseLinks.map(l => ({ ...l }));
   if (state.showTagEdges) links.push(...computeSharedTagLinks(nodes, pairSet));
+
+  const degById = new Map();
+  nodes.forEach(n => degById.set(n.id, 0));
+  links.forEach(l => {
+    degById.set(l.source, (degById.get(l.source) || 0) + 1);
+    degById.set(l.target, (degById.get(l.target) || 0) + 1);
+  });
 
   const adj = new Map();
   nodes.forEach(n => adj.set(n.id, new Set([n.id])));
@@ -1009,6 +1154,8 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
   gCtx.nodes = nodes;
   gCtx.links = links;
   gCtx.adj = adj;
+
+  assignForceGroups(nodes, links, width, height, true);
 
   const svg = d3.select(svgEl).attr("viewBox", [-width / 2, -height / 2, width, height]);
   svg.selectAll("*").remove();
@@ -1068,19 +1215,47 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
 
   const hullCurve = d3.line().curve(d3.curveCatmullRomClosed.alpha(0.7));
 
+  const hullDrag = d3.drag()
+    .on("start", function(e, d) {
+      const g = gCtx.groupMeta?.get(d.key);
+      if (!g) return;
+      g.dragging = true;
+      g.pinned = true;
+      g.ax = g.cx;
+      g.ay = g.cy;
+      d3.select(this).style("cursor", "grabbing");
+      if (!e.active && gCtx.sim) gCtx.sim.alphaTarget(0.3).restart();
+    })
+    .on("drag", function(e, d) {
+      const g = gCtx.groupMeta?.get(d.key);
+      if (!g) return;
+      g.ax += e.dx;
+      g.ay += e.dy;
+      g.members.forEach(m => {
+        m.x += e.dx;
+        m.y += e.dy;
+      });
+    })
+    .on("end", function(e, d) {
+      const g = gCtx.groupMeta?.get(d.key);
+      if (g) g.dragging = false;
+      d3.select(this).style("cursor", "grab");
+      if (!e.active && gCtx.sim) gCtx.sim.alphaTarget(0);
+    });
+
   function updateHulls() {
-    if (!state.showHulls) {
+    if (!state.showHulls || !gCtx.groupMeta) {
       hullLayer.selectAll("*").remove();
       hullLabelLayer.selectAll("*").remove();
       return;
     }
-    const gField = state.colorMode === "project" ? "project" : "prefix";
-    const byGrp = d3.group(nodes, d => d[gField] || "global");
+    const selNote = state.nodesById[state.selectedId];
+    const activeGroupKey = gCtx.nodes.find(n => n.id === (gCtx.hoveredId || selNote?.id))?.groupKey || null;
     const hullData = [];
-    for (const [key, members] of byGrp.entries()) {
-      if (members.length < 1) continue;
+    for (const g of gCtx.groupMeta.values()) {
+      if (g.members.length < 1) continue;
       const pts = [];
-      members.forEach(m => {
+      g.members.forEach(m => {
         const pad = m.radius + 22;
         for (let k = 0; k < 12; k++) {
           const a = (k / 12) * Math.PI * 2;
@@ -1090,41 +1265,159 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
       const hull = d3.polygonHull(pts);
       if (hull) {
         const topPt = hull.reduce((best, p) => (p[1] < best[1] ? p : best), hull[0]);
-        hullData.push({ key, hull, topPt, color: groupColor(key, gField) });
+        hullData.push({
+          key: g.key,
+          label: g.label,
+          count: g.members.length,
+          pinned: g.pinned,
+          isActiveGroup: g.key === activeGroupKey,
+          hull,
+          topPt,
+          color: groupColor(g.key, g.kind)
+        });
       }
     }
 
     hullLayer.selectAll("path")
-      .data(hullData, d => d.key)
-      .join("path")
+      .data(hullData, d => `${state.colorMode}:${d.key}`)
+      .join(
+        enter => {
+          const p = enter.append("path")
+            .style("cursor", "grab")
+            .on("dblclick", (event, d) => {
+              event.stopPropagation();
+              const g = gCtx.groupMeta?.get(d.key);
+              if (g) { g.pinned = false; if (gCtx.sim) gCtx.sim.alpha(0.6).restart(); }
+            })
+            .call(hullDrag);
+          p.append("title");
+          return p;
+        }
+      )
       .attr("d", d => hullCurve(d.hull))
       .attr("fill", d => d.color)
-      .attr("fill-opacity", 0.065)
+      .attr("fill-opacity", d => d.isActiveGroup ? 0.115 : 0.065)
       .attr("stroke", d => d.color)
-      .attr("stroke-opacity", 0.28)
-      .attr("stroke-width", 1.2)
-      .attr("stroke-dasharray", "4,3");
+      .attr("stroke-opacity", d => d.isActiveGroup ? 0.56 : 0.28)
+      .attr("stroke-width", d => d.isActiveGroup ? 1.8 : 1.2)
+      .attr("stroke-dasharray", d => d.pinned ? null : "4,3")
+      .select("title")
+      .text(d => `${d.label} (${d.count} ${d.count === 1 ? "note" : "notes"}) — drag to move group${d.pinned ? ", double-click to unpin" : ""}`);
 
     hullLabelLayer.selectAll("text")
-      .data(hullData, d => d.key)
+      .data(hullData, d => `${state.colorMode}:${d.key}`)
       .join("text")
       .attr("x", d => d.topPt[0])
-      .attr("y", d => d.topPt[1] - 5)
+      .attr("y", d => d.topPt[1] - 6)
       .attr("text-anchor", "middle")
       .attr("fill", d => d.color)
-      .attr("opacity", 0.72)
-      .style("font-size", "10.5px")
+      .attr("opacity", d => d.isActiveGroup ? 0.96 : 0.75)
+      .style("font-size", d => d.isActiveGroup ? "11.2px" : "10.5px")
       .style("font-weight", "700")
       .style("font-family", "var(--font-mono)")
       .style("pointer-events", "none")
-      .text(d => d.key);
+      .text(d => d.pinned ? `📌 ${d.label}` : d.label);
   }
 
+  // Custom group clustering + inter-group separation force
+  function forceGroupCluster(alpha) {
+    if (!state.groupForce || !gCtx.groupMeta || gCtx.groupMeta.size === 0) return;
+    const groups = Array.from(gCtx.groupMeta.values());
+    const selNoteId = gCtx.hoveredId || state.selectedId;
+    const activeGroupKey = nodes.find(n => n.id === selNoteId)?.groupKey || null;
+
+    for (const g of groups) {
+      if (!g.members.length) continue;
+      let sx = 0, sy = 0;
+      for (const m of g.members) { sx += m.x || 0; sy += m.y || 0; }
+      g.cx = sx / g.members.length;
+      g.cy = sy / g.members.length;
+    }
+
+    // 1. Intra-group cohesion: pull items tightly toward their own group centroid + anchor
+    const cohBase = 0.36 * alpha;
+    for (const g of groups) {
+      const tx = g.pinned ? g.ax : (g.cx * 0.62 + g.ax * 0.38);
+      const ty = g.pinned ? g.ay : (g.cy * 0.62 + g.ay * 0.38);
+      const coh = (g.key === activeGroupKey ? 1.15 : 1.0) * cohBase;
+      for (const m of g.members) {
+        if (m.fx != null) continue;
+        m.vx += (tx - m.x) * coh;
+        m.vy += (ty - m.y) * coh;
+      }
+    }
+
+    // 2. Inter-group repulsion: push distinct groups cleanly apart
+    for (let i = 0; i < groups.length; i++) {
+      const gA = groups[i];
+      for (let j = i + 1; j < groups.length; j++) {
+        const gB = groups[j];
+        let dx = gB.cx - gA.cx;
+        let dy = gB.cy - gA.cy;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 1) {
+          const ang = (i * 2.399) + (j * 0.71);
+          dx = Math.cos(ang); dy = Math.sin(ang); dist = 1;
+        }
+        const activePad = (gA.key === activeGroupKey || gB.key === activeGroupKey) ? 18 : 0;
+        const minSep = gA.rad + gB.rad + 52 + activePad;
+        let push = (56000 / (dist * dist + 2500)) * alpha;
+        if (dist < minSep) {
+          push += ((minSep - dist) * 0.17) * alpha;
+        }
+        const ux = (dx / dist) * push;
+        const uy = (dy / dist) * push;
+        if (!gA.dragging) {
+          for (const m of gA.members) {
+            if (m.fx == null) { m.vx -= ux; m.vy -= uy; }
+          }
+        }
+        if (!gB.dragging) {
+          for (const m of gB.members) {
+            if (m.fx == null) { m.vx += ux; m.vy += uy; }
+          }
+        }
+      }
+    }
+  }
+
+  function linkDistance(d) {
+    const s = typeof d.source === "object" ? d.source : nodes.find(n => n.id === d.source);
+    const t = typeof d.target === "object" ? d.target : nodes.find(n => n.id === d.target);
+    if (!state.groupForce) return d.kind === "tag" ? 150 : 122;
+    const same = s && t && s.groupKey === t.groupKey;
+    if (same) return d.kind === "tag" ? 88 : 68;
+    return d.kind === "tag" ? 215 : 135;
+  }
+
+  function linkStrength(d) {
+    const s = typeof d.source === "object" ? d.source : nodes.find(n => n.id === d.source);
+    const t = typeof d.target === "object" ? d.target : nodes.find(n => n.id === d.target);
+    if (!state.groupForce) return d.kind === "tag" ? 0.25 : 0.65;
+    const sId = s ? s.id : d.source;
+    const tId = t ? t.id : d.target;
+    const minDeg = Math.max(1, Math.min(degById.get(sId) || 1, degById.get(tId) || 1));
+    const same = s && t && s.groupKey === t.groupKey;
+    // Intra-group relations stay moderately cohesive; cross-group relations pull more softly than group cohesion
+    const base = same
+      ? (d.kind === "tag" ? 0.16 : 0.30)
+      : (d.kind === "tag" ? 0.032 : 0.075);
+    return base / Math.sqrt(minDeg);
+  }
+
+  const linkForce = d3.forceLink(links).id(d => d.id).distance(linkDistance).strength(linkStrength);
+  const chargeForce = d3.forceManyBody()
+    .strength(() => state.groupForce ? -135 : -320)
+    .distanceMax(state.groupForce ? 240 : Infinity);
+  const xForce = d3.forceX(0).strength(() => state.groupForce ? 0.032 : 0.085);
+  const yForce = d3.forceY(0).strength(() => state.groupForce ? 0.032 : 0.085);
+
   const sim = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id(d => d.id).distance(d => d.kind === "tag" ? 150 : 122).strength(d => d.kind === "tag" ? 0.25 : 0.65))
-    .force("charge", d3.forceManyBody().strength(-320))
-    .force("x", d3.forceX(0).strength(0.085))
-    .force("y", d3.forceY(0).strength(0.085))
+    .force("link", linkForce)
+    .force("charge", chargeForce)
+    .force("cluster", forceGroupCluster)
+    .force("x", xForce)
+    .force("y", yForce)
     .force("collide", d3.forceCollide().radius(d => d.radius + 20).iterations(2))
     .on("tick", () => {
       linkSel.attr("d", linkArc);
@@ -1134,15 +1427,39 @@ function buildForceGraph(svgEl, width, height, baseNodes, baseLinks) {
 
   nodeSel.call(
     d3.drag()
-      .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.28).restart(); d.fx = d.x; d.fy = d.y; })
-      .on("drag", (e, d) => { d.fx = e.x; d.fy = e.y; })
-      .on("end", (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; })
+      .on("start", (e, d) => {
+        if (!e.active) sim.alphaTarget(0.28).restart();
+        d.fx = d.x; d.fy = d.y;
+      })
+      .on("drag", (e, d) => {
+        d.fx = e.x; d.fy = e.y;
+        const g = state.groupForce ? gCtx.groupMeta?.get(d.groupKey) : null;
+        if (g) {
+          g.ax += (e.x - g.ax) * 0.08;
+          g.ay += (e.y - g.ay) * 0.08;
+        }
+      })
+      .on("end", (e, d) => {
+        if (!e.active) sim.alphaTarget(0);
+        d.fx = null; d.fy = null;
+      })
   );
 
   gCtx.sim = sim;
   gCtx.linkSel = linkSel;
   gCtx.nodeSel = nodeSel;
   gCtx.updateHulls = updateHulls;
+  gCtx.retargetGroups = () => {
+    assignForceGroups(nodes, links, gCtx.width, gCtx.height, false);
+    linkForce.distance(linkDistance).strength(linkStrength);
+    chargeForce
+      .strength(() => state.groupForce ? -135 : -320)
+      .distanceMax(state.groupForce ? 240 : Infinity);
+    xForce.strength(() => state.groupForce ? 0.032 : 0.085);
+    yForce.strength(() => state.groupForce ? 0.032 : 0.085);
+    updateForceVisuals();
+    sim.alpha(0.92).restart();
+  };
   updateForceVisuals();
 }
 
@@ -2046,22 +2363,48 @@ function focusNodeInGraph(noteId) {
 function fitGraph() {
   if (!window.d3 || !gCtx.svg || !gCtx.zoomBehavior || !gCtx.nodes.length) return;
   const xs = gCtx.nodes.map(n => n.x || 0), ys = gCtx.nodes.map(n => n.y || 0);
-  const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 130;
-  const minY = Math.min(...ys) - 70, maxY = Math.max(...ys) + 70;
+  const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 125;
+  const minY = Math.min(...ys) - 65, maxY = Math.max(...ys) + 65;
   const bw = Math.max(120, maxX - minX), bh = Math.max(120, maxY - minY);
-  const scale = Math.min(1.5, 0.88 / Math.max(bw / gCtx.width, bh / gCtx.height));
+  const usableH = Math.max(200, gCtx.height - 150);
+  const scale = Math.min(1.5, 0.90 / Math.max(bw / gCtx.width, bh / usableH));
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   gCtx.svg.transition().duration(360).call(
     gCtx.zoomBehavior.transform,
-    d3.zoomIdentity.scale(scale).translate(-(minX + maxX) / 2, -(minY + maxY) / 2)
+    d3.zoomIdentity.translate(0, 34).scale(scale).translate(-cx, -cy)
   );
 }
 
 function reheatGraph() { if (gCtx.sim) gCtx.sim.alpha(0.85).restart(); }
 
-function setColorMode(mode) {
+function setColorMode(mode, syncSidebar = true) {
   state.colorMode = mode;
+  if (syncSidebar && state.vizMode === "force") {
+    const sbMode = mode === "project" ? "project" : (mode === "tag" ? "tag" : "category");
+    if (state.groupBy !== sbMode) {
+      state.groupBy = sbMode;
+      document.querySelectorAll(".gtab").forEach(b =>
+        b.classList.toggle("active", b.dataset.group === sbMode)
+      );
+      renderTree();
+    }
+  }
   renderSubControls();
-  renderVisualization(state.vizMode === "force");
+  if (state.vizMode === "force" && gCtx.retargetGroups) {
+    gCtx.retargetGroups();
+  } else {
+    renderVisualization();
+  }
+}
+
+function toggleGroupForce() {
+  state.groupForce = !state.groupForce;
+  renderSubControls();
+  if (state.vizMode === "force" && gCtx.retargetGroups) {
+    gCtx.retargetGroups();
+  } else {
+    renderVisualization();
+  }
 }
 
 function toggleHulls() {

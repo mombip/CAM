@@ -260,13 +260,15 @@ browsing your `~/.cam/` knowledge vault visually in **Split**, **Canvas**, or
   `dec-`, `con-`, `bug-`, `dom-`), **Project**, or **Tags**, with pinned
   `handoff-current.md` (<60L) and `INDEX.md` (<100L) plus instant BM25F search.
 - **5 Switchable D3.js Relation, Tag & Group Visualizations:**
-  1. **Force (`Force` + Convex Group Hulls):** *Disjoint force-directed layout*
-     (`forceX` + `forceY`) keeps disconnected islands centered, *curved directed
-     arcs* distinguish YAML `links:` (solid), inline `[[note-id]]` wikilinks
-     (dashed), dual links (highlighted), and optional shared-tag edges, and
-     toggleable **Convex Cluster Hulls** (`d3.polygonHull`) outline project or
-     category territories (with a built-in zero-dependency offline force
-     fallback when air-gapped).
+  1. **Force (`Force` + Group Separation Physics & Draggable Convex Hulls):**
+     *Disjoint force-directed layout* with group clustering & inter-group
+     repulsion (`forceGroupCluster`) keeps items in the active grouping
+     (**Category**, **Project**, or **Tags**) cohesive while pushing distinct
+     groups apart and keeping cross-group relational link attractions softer;
+     *curved directed arcs* distinguish YAML `links:` (solid), inline
+     `[[note-id]]` wikilinks (dashed), dual links (highlighted), and optional
+     shared-tag edges, and draggable **Convex Cluster Hulls** (`d3.polygonHull`)
+     let you drag whole groups interactively.
   2. **Hierarchical Edge Bundling (`Edge Bundle`):** Radial `d3.cluster` ring
      grouped by **Project** or **Category** (`d3.arc` outer segments) with
      `d3.curveBundle.beta(0.85)` B-spline splines color-coded by direction
