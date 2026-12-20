@@ -48,6 +48,8 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         hooks = json.loads((REPO_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         self.assertIn("SessionStart", hooks["hooks"])
         self.assertIn("SubagentStart", hooks["hooks"])
+        self.assertIn("PostToolUse", hooks["hooks"])
+        self.assertIn("Stop", hooks["hooks"])
         self.assertNotIn("PreToolUse", hooks["hooks"])
 
     def test_antigravity_plugin_json_and_hooks_valid(self) -> None:
@@ -73,6 +75,8 @@ class TestRepoManifestsAndSync(unittest.TestCase):
             (REPO_ROOT / "antigravity-plugin" / "hooks.json").read_text(encoding="utf-8")
         )
         self.assertIn("SessionStart", ag_hooks["cam"])
+        self.assertIn("PostToolUse", ag_hooks["cam"])
+        self.assertIn("Stop", ag_hooks["cam"])
         self.assertNotIn("PreToolUse", ag_hooks["cam"])
 
     def test_mcp_configs_valid(self) -> None:
@@ -473,6 +477,7 @@ class TestCamMcpServer(unittest.TestCase):
                 input=payload,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 env=env,
                 check=True,
                 timeout=30,
@@ -585,6 +590,137 @@ class TestDualAgentHooks(unittest.TestCase):
                     os.environ.pop("CAM_VAULT", None)
                 else:
                     os.environ["CAM_VAULT"] = old_vault
+
+    def test_post_tool_write_tracker_and_loop_safe_stop_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / "global-cam"
+            repo = Path(tmp) / "app"
+            state = Path(tmp) / "state"
+            repo.mkdir()
+            init_cam.init_vault(vault, git_init=False)
+
+            old_vault = os.environ.get("CAM_VAULT")
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                # 1. Pure Q&A turn (no edits) -> Stop returns immediately with zero checkpoint
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(repo)})
+                )
+                self.assertEqual(
+                    self._run_hook(
+                        {
+                            "hookEventName": "Stop",
+                            "conversationId": "c1",
+                            "cwd": str(repo),
+                            "terminationReason": "NO_TOOL_CALL",
+                            "continuationActive": False,
+                        }
+                    ),
+                    {},
+                )
+
+                # 2. Claude Code edits a file -> PostToolUse returns None (non-blocking), Stop blocks once
+                self.assertIsNone(
+                    self._run_hook(
+                        {
+                            "hook_event_name": "PostToolUse",
+                            "session_id": "s1",
+                            "cwd": str(repo),
+                            "tool_name": "Edit",
+                            "tool_input": {"file_path": str(repo / "auth.py")},
+                        }
+                    )
+                )
+                stop1 = self._run_hook(
+                    {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(repo)}
+                )
+                assert stop1 is not None
+                self.assertEqual(stop1["decision"], "block")
+                self.assertIn("cam_save", stop1["reason"])
+                self.assertIn("auth.py", stop1["reason"])
+                # Second Stop (or stop_hook_active=True) never loops
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(repo)})
+                )
+
+                # 3. Antigravity edits a file -> Stop triggers continue once, never loops
+                self.assertEqual(
+                    self._run_hook(
+                        {
+                            "hookEventName": "PostToolUse",
+                            "conversationId": "c1",
+                            "cwd": str(repo),
+                            "toolCall": {
+                                "name": "write_file",
+                                "args": {"Path": str(repo / "service.ts")},
+                            },
+                        }
+                    ),
+                    {},
+                )
+                ag_stop1 = self._run_hook(
+                    {
+                        "hookEventName": "Stop",
+                        "conversationId": "c1",
+                        "cwd": str(repo),
+                        "terminationReason": "NO_TOOL_CALL",
+                        "continuationActive": False,
+                    }
+                )
+                assert ag_stop1 is not None
+                self.assertEqual(ag_stop1["decision"], "continue")
+                self.assertIn("cam_save", ag_stop1["reason"])
+                self.assertIn("service.ts", ag_stop1["reason"])
+                # Subsequent Stop allows finishing
+                self.assertEqual(
+                    self._run_hook(
+                        {
+                            "hookEventName": "Stop",
+                            "conversationId": "c1",
+                            "cwd": str(repo),
+                            "terminationReason": "NO_TOOL_CALL",
+                            "continuationActive": True,
+                        }
+                    ),
+                    {},
+                )
+
+                # 4. If agent already ran cam_save after editing, Stop skips redundant checkpoint!
+                self._run_hook(
+                    {
+                        "hookEventName": "PostToolUse",
+                        "conversationId": "c2",
+                        "cwd": str(repo),
+                        "toolCall": {
+                            "name": "edit_file",
+                            "args": {"Path": str(repo / "router.ts")},
+                        },
+                    }
+                )
+                cam_mcp.record_memory_write()
+                self.assertEqual(
+                    self._run_hook(
+                        {
+                            "hookEventName": "Stop",
+                            "conversationId": "c2",
+                            "cwd": str(repo),
+                            "terminationReason": "NO_TOOL_CALL",
+                            "continuationActive": False,
+                        }
+                    ),
+                    {},
+                )
+            finally:
+                if old_vault is None:
+                    os.environ.pop("CAM_VAULT", None)
+                else:
+                    os.environ["CAM_VAULT"] = old_vault
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
 
     def test_hook_never_crashes_on_malformed_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -42,6 +42,8 @@ CAM_BLOCK_RE = re.compile(
 
 DEFAULT_QMD_URL = "http://localhost:8181/mcp"
 AGY_GUARD_MATCHER = "run_command|find_by_name|list_dir"
+AGY_WRITE_MATCHER = "write_file|edit_file"
+CLAUDE_WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 RUNTIME_SCRIPTS = (
     "cam_paths.py",
     "cam_hook.py",
@@ -278,7 +280,16 @@ def _install_antigravity_bundle(
             "command": f'{_python_cmd()} "{hook_script}"',
             "timeout": 10,
         }
-        cam_events: dict = {"SessionStart": [cmd_entry]}
+        fast_entry = {
+            "type": "command",
+            "command": f'{_python_cmd()} "{hook_script}"',
+            "timeout": 5,
+        }
+        cam_events: dict = {
+            "SessionStart": [cmd_entry],
+            "PostToolUse": [{"matcher": AGY_WRITE_MATCHER, "hooks": [fast_entry]}],
+            "Stop": [fast_entry],
+        }
         if with_pretool_guard:
             cam_events["PreToolUse"] = [{"matcher": AGY_GUARD_MATCHER, "hooks": [cmd_entry]}]
         hooks_payload = {"cam": cam_events}
@@ -460,9 +471,16 @@ def install_global(
                 "command": f'{_python_cmd()} "${{CLAUDE_PLUGIN_ROOT}}/scripts/cam_hook.py"',
                 "timeout": 10,
             }
+            fast_cmd = {
+                "type": "command",
+                "command": f'{_python_cmd()} "${{CLAUDE_PLUGIN_ROOT}}/scripts/cam_hook.py"',
+                "timeout": 5,
+            }
             claude_events: dict = {
                 "SessionStart": [{"hooks": [hook_cmd]}],
                 "SubagentStart": [{"hooks": [hook_cmd]}],
+                "PostToolUse": [{"matcher": CLAUDE_WRITE_MATCHER, "hooks": [fast_cmd]}],
+                "Stop": [{"hooks": [fast_cmd]}],
             }
             if with_pretool_guard:
                 claude_events["PreToolUse"] = [{"matcher": "Bash|Glob", "hooks": [hook_cmd]}]

@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, IO
 
@@ -235,6 +236,18 @@ def _refresh_qmd_async() -> bool:
         return False
 
 
+def record_memory_write() -> None:
+    """Record timestamp of last cam_save / cam_handoff so Stop hook skips redundant turns."""
+    try:
+        sdir = cam_paths.state_dir()
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "last_save.json").write_text(
+            json.dumps({"ts": time.time()}) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 def _tool_result(text: str, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
@@ -285,6 +298,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
         except ValueError as exc:
             return _tool_result(str(exc), is_error=True)
+        record_memory_write()
         qmd_refreshed = _refresh_qmd_async()
         suffix = " (triggered qmd update)" if qmd_refreshed else ""
         return _tool_result(f"saved {saved_path}{suffix}")
@@ -316,6 +330,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
         dest = vault / "handoff-current.md"
         dest.write_text(content, encoding="utf-8", newline="\n")
+        record_memory_write()
         return _tool_result(f"updated {dest}")
 
     raise KeyError(name)
@@ -382,6 +397,10 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def serve(stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
+    if stdin is None and hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    if stdout is None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     in_stream = stdin or sys.stdin
     out_stream = stdout or sys.stdout
     for raw_line in in_stream:

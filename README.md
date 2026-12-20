@@ -275,20 +275,31 @@ updated: 2026-12-20
 
 ---
 
-## Automatic Lifecycle Hooks (Claude Code & Google Antigravity)
+## Automatic Lifecycle Hooks (Fast, Native-Style Auto-Memory)
 
-`scripts/cam_hook.py` supports both Claude Code (`SessionStart`,
-`SubagentStart`) and Google Antigravity (`SessionStart`):
-- **Session Start (On by Default):** Runs once at session startup to inject the
-  CAM reminder plus `~/.cam/handoff-current.md` and `~/.cam/INDEX.md` (capped at
-  8 KB) across all projects.
-- **Zero `run_command` Blocking by Default:** Unlike plugins that attach a
-  `PreToolUse` gate to every shell call, CAM does **not** register `PreToolUse`
-  hooks by default, avoiding per-command latency and false-positive `run_command`
-  denials. (If you want strict `PreToolUse` bulk-dump blocking, opt in explicitly
-  with `--with-pretool-guard`.)
-- **Fail-Safe:** Logs unexpected errors to `~/.local/state/cam/hook-errors.log`
-  and always exits `0`.
+`scripts/cam_hook.py` works like built-in native auto-memory across both Claude
+Code and Google Antigravity — **without ever attaching `PreToolUse` to
+`run_command` / `Bash`**:
+
+1. **`SessionStart` (+ `SubagentStart` in Claude Code):**
+   Loads `~/.cam/handoff-current.md` (<60 lines) and `~/.cam/INDEX.md`
+   (<100 lines) once at session startup (capped at 8 KB).
+2. **`PostToolUse` (File-Write Tools Only — Non-Blocking, <5 ms):**
+   Fires **only** after file-editing tools (`Edit|Write|MultiEdit|NotebookEdit`
+   in Claude Code; `write_file|edit_file` in Antigravity) to mark the turn as
+   having code edits. Read-only tools and `run_command`/`Bash` pay **zero hook
+   overhead** and can never be blocked.
+3. **`Stop` (Smart, Loop-Safe Auto-Memory Checkpoint):**
+   - **Q&A / Read-Only Turns:** Exits immediately in <5 ms with **0 extra LLM calls**.
+   - **Already Saved:** If `cam_save` or `cam_handoff` already ran during the
+     turn, exits immediately with **0 extra LLM calls**.
+   - **Unsaved Code Edits:** Consumes the dirty marker (preventing loops, in
+     addition to honoring `stop_hook_active` / `continuationActive`) and prompts
+     the agent once to save any durable architectural/convention/bug insight to
+     `~/.cam/` via `cam_save` / `cam_handoff`.
+4. **Fail-Safe:** Logs unexpected errors to `~/.local/state/cam/hook-errors.log`
+   and always exits `0`. (Optional strict `PreToolUse` bulk-dump blocking remains
+   available via `--with-pretool-guard`.)
 
 ---
 
