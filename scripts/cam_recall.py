@@ -41,7 +41,7 @@ STOPWORDS = frozenset(
 )
 
 CODE_SPAN_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)\]\]")
+WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)(?:[|#][^\]]*)?\]\]")
 NOTE_ID_RE = re.compile(r"\b((?:arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*)\b")
 VALID_PREFIXES = ("arch", "dec", "con", "bug", "dom")
 
@@ -148,6 +148,13 @@ def _extract_title_and_summary(body: str, fallback_id: str) -> tuple[str, str]:
     return title, chosen
 
 
+def _clean_link_id(raw: str) -> str:
+    s = raw.strip().strip("'\"")
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2].strip()
+    return s.split("|", 1)[0].split("#", 1)[0].strip()
+
+
 def load_notes(cam_dir: Path) -> list[NoteDoc]:
     if not cam_dir.is_dir():
         return []
@@ -162,7 +169,7 @@ def load_notes(cam_dir: Path) -> list[NoteDoc]:
         project = str(meta.get("project") or "global").strip() or "global"
         tags = _as_list(meta.get("tags"))
         sources = _as_list(meta.get("source_files"))
-        fm_links = set(_as_list(meta.get("links")))
+        fm_links = {_clean_link_id(x) for x in _as_list(meta.get("links")) if _clean_link_id(x)}
         stripped_body = CODE_SPAN_RE.sub(" ", body)
         inline_links = set(WIKILINK_RE.findall(stripped_body))
         links = (fm_links | inline_links) - {note_id, "note-id", "related-note-id"}

@@ -40,9 +40,9 @@ MAX_CONTEXT_BYTES = 8192
 
 BULK_SHELL_RE = re.compile(
     r"(?:^|[;&|(\n])\s*(?:sudo\s+|env\s+)?"
-    r"(?:cat|head|tail|more|less|type|Get-Content|gc)\s+[^\n;|&]*(?:\.cam|CAM_VAULT)[^\n;|&]*\*"
+    r"(?:cat|head|tail|more|less|type|Get-Content|gc)\s+[^\n;|&]*(?:\.cam|CAM_VAULT)[/\\]\*"
     r"|(?:^|[;&|(\n])\s*(?:sudo\s+|env\s+)?"
-    r"(?:find|tree|fd|fdfind|ls|dir|Get-ChildItem|gci)\b[^\n;|&]*(?:\.cam|CAM_VAULT)\b",
+    r"(?:find|tree|fd|fdfind|ls|dir|Get-ChildItem|gci)(?=\s)[^\n;|&]*(?:^|[\s'\"/\\~])\.cam(?:[/\\'\"]|\s|$)",
     re.IGNORECASE,
 )
 
@@ -153,10 +153,18 @@ def check_bulk_cam_access(tool: str, args: dict[str, Any], cwd: str | Path) -> s
         vault_str = str(vault)
         if ".cam" not in cmd and vault_str not in cmd and "CAM_VAULT" not in cmd:
             return None
+        # Always allow single named .md file operations, git operations, and exclude filters
+        if re.search(r"\.md\b", cmd) and "*" not in cmd:
+            return None
+        if re.search(r"(-Exclude|--exclude|--ignore|-notmatch)\s+['\"]?\\?\.cam", cmd, re.I):
+            return None
         if BULK_SHELL_RE.search(cmd) or (
             vault_str in cmd
-            and re.search(r"\b(cat|find|tree|fd|fdfind|ls|dir|Get-ChildItem|Get-Content)\b", cmd, re.I)
-            and not re.search(r"\.md\b", cmd)
+            and re.search(
+                r"(?:^|[;&|(\n])\s*(?:cat|find|tree|fd|fdfind|ls|dir|Get-ChildItem|Get-Content)(?=\s)",
+                cmd,
+                re.I,
+            )
         ):
             return cmd.strip()[:120]
         return None

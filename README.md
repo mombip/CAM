@@ -29,11 +29,13 @@ learned in your other projects**.
    switching anytime.
 3. **Small Context Footprint (Progressive Disclosure):**
    Agents never dump `~/.cam/` into context. `SessionStart` hooks inject only
-   `INDEX.md` (<100 lines) and `handoff-current.md` (<60 lines); `PreToolUse`
-   hooks guard against accidental bulk vault dumps.
-4. **Atomic, Human-Readable Markdown Notes (<80 Lines Each):**
-   Plain Markdown files with YAML frontmatter and `[[note-id]]` wikilinks —
-   version-controlled in Git, auditable, and readable in Obsidian or any editor.
+   `INDEX.md` (<100 lines) and `handoff-current.md` (<60 lines) once at session
+   startup — without intercepting or slowing down `run_command` / `Bash` calls.
+4. **Atomic, Obsidian-Compatible Markdown Notes (<80 Lines Each):**
+   Plain Markdown files with YAML frontmatter (Obsidian Properties & Tags) and
+   `[[note-id]]` wikilinks (including `[[note-id|Alias]]` and
+   `[[note-id#Section]]`) — open `~/.cam` directly as an Obsidian vault, versioned
+   in Git (`.obsidian/workspace*.json` is gitignored automatically).
 
 ---
 
@@ -276,13 +278,15 @@ updated: 2026-12-20
 ## Automatic Lifecycle Hooks (Claude Code & Google Antigravity)
 
 `scripts/cam_hook.py` supports both Claude Code (`SessionStart`,
-`SubagentStart`, `PreToolUse`) and Google Antigravity (`SessionStart`,
-`PreToolUse`):
-- **Session Start:** Injects the CAM reminder plus `~/.cam/handoff-current.md`
-  and `~/.cam/INDEX.md` (capped at 8 KB) into every session across all projects.
-- **Progressive-Disclosure Guard:** Denies accidental bulk dumps/listings of
-  `~/.cam/` (`cat ~/.cam/*`, `find ~/.cam`, `ls ~/.cam`, `list_dir` on `~/.cam`),
-  while allowing named note reads and targeted `rg`/`grep` fallback queries.
+`SubagentStart`) and Google Antigravity (`SessionStart`):
+- **Session Start (On by Default):** Runs once at session startup to inject the
+  CAM reminder plus `~/.cam/handoff-current.md` and `~/.cam/INDEX.md` (capped at
+  8 KB) across all projects.
+- **Zero `run_command` Blocking by Default:** Unlike plugins that attach a
+  `PreToolUse` gate to every shell call, CAM does **not** register `PreToolUse`
+  hooks by default, avoiding per-command latency and false-positive `run_command`
+  denials. (If you want strict `PreToolUse` bulk-dump blocking, opt in explicitly
+  with `--with-pretool-guard`.)
 - **Fail-Safe:** Logs unexpected errors to `~/.local/state/cam/hook-errors.log`
   and always exits `0`.
 

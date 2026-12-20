@@ -214,6 +214,7 @@ def _install_antigravity_bundle(
     dest_dir: Path,
     qmd_url: str = DEFAULT_QMD_URL,
     with_hooks: bool = True,
+    with_pretool_guard: bool = False,
     with_qmd_mcp: bool = False,
     dry_run: bool = False,
 ) -> list[str]:
@@ -277,12 +278,10 @@ def _install_antigravity_bundle(
             "command": f'{_python_cmd()} "{hook_script}"',
             "timeout": 10,
         }
-        hooks_payload = {
-            "cam": {
-                "SessionStart": [cmd_entry],
-                "PreToolUse": [{"matcher": AGY_GUARD_MATCHER, "hooks": [cmd_entry]}],
-            }
-        }
+        cam_events: dict = {"SessionStart": [cmd_entry]}
+        if with_pretool_guard:
+            cam_events["PreToolUse"] = [{"matcher": AGY_GUARD_MATCHER, "hooks": [cmd_entry]}]
+        hooks_payload = {"cam": cam_events}
         actions.append(
             _write_text(
                 dest_dir / "hooks.json",
@@ -415,6 +414,7 @@ def install_global(
     qmd_url: str = DEFAULT_QMD_URL,
     link_mode: str = "auto",
     with_hooks: bool = True,
+    with_pretool_guard: bool = False,
     with_qmd_mcp: bool = False,
     init_vault: bool = True,
     dry_run: bool = False,
@@ -460,13 +460,13 @@ def install_global(
                 "command": f'{_python_cmd()} "${{CLAUDE_PLUGIN_ROOT}}/scripts/cam_hook.py"',
                 "timeout": 10,
             }
-            hooks_payload = {
-                "hooks": {
-                    "SessionStart": [{"hooks": [hook_cmd]}],
-                    "SubagentStart": [{"hooks": [hook_cmd]}],
-                    "PreToolUse": [{"matcher": "Bash|Glob", "hooks": [hook_cmd]}],
-                }
+            claude_events: dict = {
+                "SessionStart": [{"hooks": [hook_cmd]}],
+                "SubagentStart": [{"hooks": [hook_cmd]}],
             }
+            if with_pretool_guard:
+                claude_events["PreToolUse"] = [{"matcher": "Bash|Glob", "hooks": [hook_cmd]}]
+            hooks_payload = {"hooks": claude_events}
             actions.append(
                 _write_text(
                     claude_plugin_root / "hooks" / "hooks.json",
@@ -505,6 +505,7 @@ def install_global(
                 ag_dest,
                 qmd_url=qmd_url,
                 with_hooks=with_hooks,
+                with_pretool_guard=with_pretool_guard,
                 with_qmd_mcp=with_qmd_mcp,
                 dry_run=dry_run,
             )
@@ -623,7 +624,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-hooks",
         action="store_true",
-        help="Skip installing SessionStart/PreToolUse hooks in global plugin bundles.",
+        help="Skip installing SessionStart hooks in global plugin bundles.",
+    )
+    parser.add_argument(
+        "--with-pretool-guard",
+        action="store_true",
+        help="Opt in to PreToolUse bulk-dump guard hook (off by default so run_command/Bash is never intercepted).",
     )
     parser.add_argument(
         "--no-init-vault",
@@ -683,6 +689,7 @@ def main(argv: list[str] | None = None) -> int:
                     qmd_url=args.qmd_url,
                     link_mode=args.link_mode,
                     with_hooks=not args.no_hooks,
+                    with_pretool_guard=args.with_pretool_guard,
                     with_qmd_mcp=args.with_qmd_mcp,
                     init_vault=not args.no_init_vault,
                     dry_run=args.dry_run,

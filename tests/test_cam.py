@@ -48,7 +48,7 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         hooks = json.loads((REPO_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         self.assertIn("SessionStart", hooks["hooks"])
         self.assertIn("SubagentStart", hooks["hooks"])
-        self.assertIn("PreToolUse", hooks["hooks"])
+        self.assertNotIn("PreToolUse", hooks["hooks"])
 
     def test_antigravity_plugin_json_and_hooks_valid(self) -> None:
         path = REPO_ROOT / "antigravity-plugin" / "plugin.json"
@@ -73,7 +73,7 @@ class TestRepoManifestsAndSync(unittest.TestCase):
             (REPO_ROOT / "antigravity-plugin" / "hooks.json").read_text(encoding="utf-8")
         )
         self.assertIn("SessionStart", ag_hooks["cam"])
-        self.assertIn("PreToolUse", ag_hooks["cam"])
+        self.assertNotIn("PreToolUse", ag_hooks["cam"])
 
     def test_mcp_configs_valid(self) -> None:
         claude_mcp = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))
@@ -156,6 +156,41 @@ class TestInitAndValidateVault(unittest.TestCase):
                 summary="Explains why JSON was chosen for config storage.",
             )
             self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_obsidian_wikilink_aliases_headings_and_property_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="arch-event-bus",
+                title="Event Bus",
+                tags=["architecture"],
+                summary="Pub/sub message broker topology.",
+            )
+            obsidian_note = vault / "dec-retry-queue.md"
+            obsidian_note.write_text(
+                "---\n"
+                "id: dec-retry-queue\n"
+                "project: global\n"
+                "tags: [decision, obsidian]\n"
+                'links: ["[[arch-event-bus]]"]\n'
+                "source_files: []\n"
+                "updated: 2026-12-20\n"
+                "---\n\n"
+                "# Retry Queue\n\n"
+                "Uses [[arch-event-bus|Event Bus Architecture]] and [[arch-event-bus#Summary]].\n",
+                encoding="utf-8",
+            )
+            idx = vault / "INDEX.md"
+            idx.write_text(
+                idx.read_text(encoding="utf-8")
+                + "\n- [[dec-retry-queue]] — Dead-letter retry queue [decision]\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+            hits = cam_recall.recall(vault, query="message broker", limit=6, use_qmd=False)
+            self.assertEqual([d.note_id for d, _ in hits], ["arch-event-bus", "dec-retry-queue"])
 
     def test_validator_supports_multiline_yaml_and_ignores_code_spans(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -500,16 +535,24 @@ class TestDualAgentHooks(unittest.TestCase):
                 assert deny is not None
                 self.assertEqual(deny["hookSpecificOutput"]["permissionDecision"], "deny")
 
-                # Targeted rg fallback allowed
-                allow_rg = self._run_hook(
-                    {
-                        "hook_event_name": "PreToolUse",
-                        "cwd": str(other_repo),
-                        "tool_name": "Bash",
-                        "tool_input": {"command": f'rg -n "^tags:.*auth" {vault}'},
-                    }
-                )
-                self.assertIsNone(allow_rg)
+                # Targeted rg, named .md ls, exclude flags, and variable assignments must NOT false-positive
+                for safe_cmd in (
+                    f'rg -n "^tags:.*auth" {vault}',
+                    f"ls -la {vault}/INDEX.md",
+                    "Get-ChildItem -Recurse -Exclude .cam",
+                    'dir="~/.cam"',
+                ):
+                    self.assertIsNone(
+                        self._run_hook(
+                            {
+                                "hook_event_name": "PreToolUse",
+                                "cwd": str(other_repo),
+                                "tool_name": "Bash",
+                                "tool_input": {"command": safe_cmd},
+                            }
+                        ),
+                        msg=f"Unexpected deny for safe command: {safe_cmd}",
+                    )
 
                 # Antigravity SessionStart & PreToolUse
                 ag_resp = self._run_hook(

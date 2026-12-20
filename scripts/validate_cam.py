@@ -31,7 +31,7 @@ VALID_PREFIXES = ("arch-", "dec-", "con-", "bug-", "dom-")
 NOTE_ID_RE = re.compile(r"^(arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CODE_SPAN_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)\]\]")
+WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)(?:[|#][^\]]*)?\]\]")
 REQUIRED_FRONTMATTER_KEYS = ("id", "tags", "links", "source_files", "updated")
 REQUIRED_HANDOFF_SECTIONS = (
     "Active Goal",
@@ -86,16 +86,24 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str | list[str]] | None, st
     return meta, body
 
 
+def _clean_link_target(raw: str) -> str:
+    s = raw.strip().strip("'\"")
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2].strip()
+    return s.split("|", 1)[0].split("#", 1)[0].strip()
+
+
 def _parse_inline_list(raw: str | list[str]) -> list[str]:
     if isinstance(raw, list):
-        return [item.strip() for item in raw if item.strip()]
+        return [_clean_link_target(item) for item in raw if _clean_link_target(item)]
     cleaned = raw.strip()
     if cleaned.startswith("[") and cleaned.endswith("]"):
         inner = cleaned[1:-1].strip()
         if not inner:
             return []
-        return [item.strip().strip("'\"") for item in inner.split(",") if item.strip()]
-    return [cleaned.strip("'\"")] if cleaned else []
+        return [_clean_link_target(item) for item in inner.split(",") if _clean_link_target(item)]
+    val = _clean_link_target(cleaned)
+    return [val] if val else []
 
 
 def validate_vault(vault_or_repo: Path | None = None, allow_dangling_links: bool = False) -> list[str]:
