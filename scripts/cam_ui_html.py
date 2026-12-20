@@ -15,13 +15,22 @@ Provides 5 interactive D3.js visualization modes + Structure Tree + Markdown Rea
 from __future__ import annotations
 
 FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#181a1f" stroke="#58a6ff" stroke-width="3"/>
-  <circle cx="20" cy="32" r="6" fill="#58a6ff"/>
-  <circle cx="44" cy="18" r="6" fill="#d2a8ff"/>
-  <circle cx="44" cy="46" r="6" fill="#3fb950"/>
-  <path d="M25 29 A24 24 0 0 1 39 20" fill="none" stroke="#8b949e" stroke-width="2.5"/>
-  <path d="M25 35 A24 24 0 0 0 39 44" fill="none" stroke="#8b949e" stroke-width="2.5"/>
-  <path d="M44 24 A26 26 0 0 1 44 40" fill="none" stroke="#79c0ff" stroke-width="2"/>
+  <defs>
+    <linearGradient id="camMemGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#58a6ff"/>
+      <stop offset="100%" stop-color="#d2a8ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#161922" stroke="#388bfd" stroke-width="2.5"/>
+  <path d="M30 16 C30 11,21 9,17 15 C11 15,8 21,11 27 C7 30,7 39,13 42 C13 49,21 53,27 49 C29 49,30 47,30 44 Z"
+        fill="#58a6ff" fill-opacity="0.16" stroke="url(#camMemGrad)" stroke-width="3.1" stroke-linejoin="round"/>
+  <path d="M34 16 C34 11,43 9,47 15 C53 15,56 21,53 27 C57 30,57 39,51 42 C51 49,43 53,37 49 C35 49,34 47,34 44 Z"
+        fill="#d2a8ff" fill-opacity="0.16" stroke="url(#camMemGrad)" stroke-width="3.1" stroke-linejoin="round"/>
+  <path d="M21 25 L43 25 M21 25 L19 38 L45 38 L43 25" fill="none" stroke="#79c0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.82"/>
+  <circle cx="21" cy="25" r="3.1" fill="#58a6ff"/>
+  <circle cx="43" cy="25" r="3.1" fill="#d2a8ff"/>
+  <circle cx="19" cy="38" r="2.8" fill="#3fb950"/>
+  <circle cx="45" cy="38" r="2.8" fill="#e3b341"/>
 </svg>"""
 
 
@@ -35,7 +44,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>CAM · Common Agents Memory Navigator</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2"/>
 <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 <style>
   :root {
@@ -74,13 +83,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     gap: 12px; user-select: none;
   }
   .brand {
-    display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 13.5px;
+    display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px;
     letter-spacing: 0.2px; white-space: nowrap;
   }
-  .brand-dot {
-    width: 10px; height: 10px; border-radius: 50%;
-    background: linear-gradient(135deg, var(--c-arch), var(--c-dec));
-    box-shadow: 0 0 8px rgba(88, 166, 255, 0.55);
+  .brand-icon {
+    width: 22px; height: 22px; flex-shrink: 0;
+    filter: drop-shadow(0 0 6px rgba(88, 166, 255, 0.35));
   }
   .vault-badge {
     font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
@@ -451,7 +459,26 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 <header class="topbar">
   <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-    <div class="brand"><span class="brand-dot"></span> CAM Memory Navigator</div>
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="brandMemGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#58a6ff"/>
+            <stop offset="100%" stop-color="#d2a8ff"/>
+          </linearGradient>
+        </defs>
+        <path d="M30 14 C30 9,20 7,16 13 C9 13,6 20,9 26 C5 30,5 39,11 43 C11 50,20 55,27 51 C29 51,30 49,30 45 Z"
+              fill="#58a6ff" fill-opacity="0.18" stroke="url(#brandMemGrad)" stroke-width="3.4" stroke-linejoin="round"/>
+        <path d="M34 14 C34 9,44 7,48 13 C55 13,58 20,55 26 C59 30,59 39,53 43 C53 50,44 55,37 51 C35 51,34 49,34 45 Z"
+              fill="#d2a8ff" fill-opacity="0.18" stroke="url(#brandMemGrad)" stroke-width="3.4" stroke-linejoin="round"/>
+        <path d="M20 24 L44 24 M20 24 L18 38 L46 38 L44 24" fill="none" stroke="#79c0ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.88"/>
+        <circle cx="20" cy="24" r="3.4" fill="#58a6ff"/>
+        <circle cx="44" cy="24" r="3.4" fill="#d2a8ff"/>
+        <circle cx="18" cy="38" r="3.1" fill="#3fb950"/>
+        <circle cx="46" cy="38" r="3.1" fill="#e3b341"/>
+      </svg>
+      <span>CAM Memory Navigator</span>
+    </div>
     <span class="vault-badge" id="vaultPathBadge" title="Active CAM vault">~/.cam</span>
   </div>
   <div class="stats-row" id="statsRow">

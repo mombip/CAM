@@ -988,6 +988,10 @@ class TestCamUiNavigatorService(unittest.TestCase):
                 ):
                     self.assertIn(marker, html)
 
+                st_fav, fav_svg = _get("/favicon.svg")
+                self.assertEqual(st_fav, 200)
+                self.assertIn("camMemGrad", fav_svg)
+
                 st_v, raw_v = _get("/api/vault")
                 self.assertEqual(st_v, 200)
                 v_data = json.loads(raw_v)
