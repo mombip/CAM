@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cam": {
+      "command": "python3",
+      "args": ["./scripts/cam_mcp.py"],
+      "env": {
+        "CAM_QMD_URL": "http://localhost:8181/mcp"
+      }
+    }
+  }
+}

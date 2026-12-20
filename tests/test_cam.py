@@ -1,0 +1,646 @@
+"""Automated unit and integration tests for CAM (Common Agents Memory)."""
+
+from __future__ import annotations
+
+import http.server
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import cam_hook  # noqa: E402
+import cam_mcp  # noqa: E402
+import cam_recall  # noqa: E402
+import init_cam  # noqa: E402
+import install_cam  # noqa: E402
+import validate_cam  # noqa: E402
+
+
+class TestRepoManifestsAndSync(unittest.TestCase):
+    def test_claude_plugin_and_marketplace_json_valid(self) -> None:
+        ws_plugin = json.loads(
+            (REPO_ROOT / ".claude" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(ws_plugin["name"], "cam")
+        self.assertEqual(ws_plugin["description"], "Common Agents Memory for multi-agent workflows")
+
+        root_plugin = json.loads(
+            (REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(root_plugin["name"], "cam")
+        self.assertEqual(root_plugin["hooks"], "./hooks/hooks.json")
+
+        mkt = json.loads(
+            (REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(mkt["name"], "cam")
+        self.assertEqual(mkt["plugins"][0]["name"], "cam")
+
+        hooks = json.loads((REPO_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn("SessionStart", hooks["hooks"])
+        self.assertIn("SubagentStart", hooks["hooks"])
+        self.assertIn("PreToolUse", hooks["hooks"])
+
+    def test_antigravity_plugin_json_and_hooks_valid(self) -> None:
+        path = REPO_ROOT / "antigravity-plugin" / "plugin.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        allowed_keys = {
+            "name",
+            "displayName",
+            "description",
+            "logo",
+            "suggestedPrompts",
+            "version",
+            "author",
+            "homepage",
+            "repository",
+            "disabled",
+        }
+        self.assertEqual(data["name"], "cam")
+        self.assertTrue(set(data.keys()).issubset(allowed_keys))
+        self.assertLessEqual(len(data.get("suggestedPrompts", [])), 3)
+
+        ag_hooks = json.loads(
+            (REPO_ROOT / "antigravity-plugin" / "hooks.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("SessionStart", ag_hooks["cam"])
+        self.assertIn("PreToolUse", ag_hooks["cam"])
+
+    def test_mcp_configs_valid(self) -> None:
+        claude_mcp = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))
+        self.assertIn("cam", claude_mcp["mcpServers"])
+        self.assertIn("cam_mcp.py", " ".join(claude_mcp["mcpServers"]["cam"]["args"]))
+        self.assertEqual(
+            claude_mcp["mcpServers"]["cam"]["env"]["CAM_QMD_URL"], "http://localhost:8181/mcp"
+        )
+
+        ag_mcp = json.loads(
+            (REPO_ROOT / "antigravity-plugin" / "mcp_config.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("cam", ag_mcp["mcpServers"])
+        self.assertIn("cam_mcp.py", " ".join(ag_mcp["mcpServers"]["cam"]["args"]))
+
+    def test_skill_mirrors_in_sync(self) -> None:
+        canonical = (REPO_ROOT / ".claude" / "skills" / "cam" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        agents_skill = (REPO_ROOT / ".agents" / "skills" / "cam" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        ag_plugin_skill = (
+            REPO_ROOT / "antigravity-plugin" / "skills" / "cam" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(canonical, agents_skill)
+        self.assertEqual(canonical, ag_plugin_skill)
+        for required_term in (
+            "cam_search",
+            "cam_get",
+            "cam_save",
+            "cam_handoff",
+            "qmd_vector_search",
+            "cam_recall.py",
+            "rg -n",
+            "grep -rn",
+        ):
+            self.assertIn(required_term, canonical)
+
+    def test_instruction_mirrors_in_sync(self) -> None:
+        agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        gemini_md = (REPO_ROOT / "GEMINI.md").read_text(encoding="utf-8")
+        template_md = (REPO_ROOT / "templates" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents_md, claude_md)
+        self.assertEqual(agents_md, gemini_md)
+        self.assertEqual(agents_md, template_md)
+
+
+class TestInitAndValidateVault(unittest.TestCase):
+    def test_init_creates_valid_vault(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            cam_dir, _ = init_cam.init_vault(vault, git_init=False)
+            self.assertTrue((cam_dir / "INDEX.md").is_file())
+            self.assertTrue((cam_dir / "handoff-current.md").is_file())
+            self.assertTrue((cam_dir / ".gitignore").is_file())
+            self.assertEqual(validate_cam.validate_vault(cam_dir), [])
+
+    def test_create_note_and_cross_links_validate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="arch-core-pipeline",
+                title="Core Pipeline",
+                project="global",
+                tags=["architecture", "pipeline"],
+                summary="Describes the modular processing pipeline.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="dec-json-config",
+                title="JSON Configuration",
+                project="web-api",
+                tags=["decision", "config"],
+                links=["arch-core-pipeline"],
+                source_files=["src/config.py"],
+                summary="Explains why JSON was chosen for config storage.",
+            )
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_validator_supports_multiline_yaml_and_ignores_code_spans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            note = vault / "con-linking.md"
+            note.write_text(
+                "---\n"
+                "id: con-linking\n"
+                "tags:\n"
+                "  - conventions\n"
+                "  - markdown\n"
+                "links:\n"
+                "source_files:\n"
+                "  - docs/guide.md\n"
+                "updated: 2026-12-20\n"
+                "---\n\n"
+                "# Linking Convention\n\n"
+                "Inline code example `[[nonexistent-example]]` should be ignored.\n"
+                "```markdown\n[[also-ignored-in-fence]]\n```\n",
+                encoding="utf-8",
+            )
+            idx = vault / "INDEX.md"
+            idx.write_text(
+                idx.read_text(encoding="utf-8") + "\n- [[con-linking]] — Linking syntax [conventions]\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_validator_catches_line_limits_and_broken_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            bad_note = vault / "bug-race-condition.md"
+            body_lines = "\n".join(f"- line {i}" for i in range(80))
+            bad_note.write_text(
+                "---\n"
+                "id: bug-race-condition\n"
+                "tags: [bug]\n"
+                "links: [arch-does-not-exist]\n"
+                "source_files: []\n"
+                "updated: 2026-12-20\n"
+                "---\n\n"
+                "See [[dec-missing-note]].\n"
+                f"{body_lines}\n",
+                encoding="utf-8",
+            )
+
+            errors = validate_cam.validate_vault(vault)
+            joined = "\n".join(errors)
+            self.assertIn("must be strictly < 80", joined)
+            self.assertIn("missing note 'arch-does-not-exist'", joined)
+            self.assertIn("broken inline wikilink [[dec-missing-note]]", joined)
+            self.assertIn("not listed in INDEX.md", joined)
+
+    def test_validator_catches_invalid_prefix_and_missing_frontmatter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            (vault / "misc-notes.md").write_text("# No frontmatter\n", encoding="utf-8")
+            errors = validate_cam.validate_vault(vault)
+            joined = "\n".join(errors)
+            self.assertIn("filename must match <prefix>-<kebab-slug>.md", joined)
+            self.assertIn("missing valid YAML frontmatter", joined)
+
+    def test_validator_catches_handoff_limit_and_missing_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            (vault / "handoff-current.md").write_text(
+                "# Handoff\n" + "\n".join(f"line {i}" for i in range(62)) + "\n",
+                encoding="utf-8",
+            )
+            errors = validate_cam.validate_vault(vault)
+            joined = "\n".join(errors)
+            self.assertIn("must be strictly < 60", joined)
+            self.assertIn("missing required section '## Active Goal'", joined)
+
+
+class TestRecallAndQmdHybridFusion(unittest.TestCase):
+    def test_cross_project_bm25_project_boost_and_one_hop_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="con-retry-policy",
+                title="Retry Policy Standard",
+                project="global",
+                tags=["http", "retries"],
+                summary="Exponential backoff with jitter for idempotent HTTP requests.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="arch-auth-flow",
+                title="Authentication Flow",
+                project="alpha",
+                tags=["auth", "jwt"],
+                summary="Stateless JWT token rotation and cookie verification.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="dec-refresh-ttl",
+                title="Refresh Token TTL",
+                project="beta",
+                tags=["security"],
+                links=["arch-auth-flow"],
+                summary="Chose 14-day sliding refresh window for mobile clients.",
+            )
+
+            # Searching from project beta still finds alpha + linked beta + global notes
+            hits = cam_recall.recall(
+                vault, query="JWT token rotation", project="alpha", limit=6, use_qmd=False
+            )
+            ids = [doc.note_id for doc, _ in hits]
+            self.assertEqual(ids[0], "arch-auth-flow")
+            self.assertIn("dec-refresh-ttl", ids)
+            self.assertNotIn("con-retry-policy", ids)
+
+            # Global standard searchable from any project
+            global_hits = cam_recall.recall(
+                vault, query="exponential backoff", project="beta", limit=6, use_qmd=False
+            )
+            self.assertEqual([doc.note_id for doc, _ in global_hits], ["con-retry-policy"])
+
+    def test_qmd_http_vector_fusion_when_qmd_online(self) -> None:
+        """Start a local mock QMD Streamable HTTP server and verify hybrid fusion with BM25F."""
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="dom-billing-proration",
+                title="Subscription Proration",
+                project="billing",
+                tags=["finance"],
+                summary="Calculates mid-cycle invoice adjustments on tier upgrades.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="con-logging-format",
+                title="Structured Logging",
+                project="global",
+                tags=["observability"],
+                summary="Emit JSON structured logs with trace_id.",
+            )
+
+            class MockQmdHandler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self) -> None:  # noqa: N802
+                    length = int(self.headers.get("Content-Length", "0"))
+                    req = json.loads(self.rfile.read(length).decode("utf-8"))
+                    method = req.get("method")
+                    if method == "initialize":
+                        body = {"jsonrpc": "2.0", "id": req["id"], "result": {"serverInfo": {"name": "qmd"}}}
+                    else:
+                        # Semantic match where query words ("charging upgrades") don't literally match note
+                        body = {
+                            "jsonrpc": "2.0",
+                            "id": req["id"],
+                            "result": {
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "1. cam/dom-billing-proration.md (score 0.91)",
+                                    }
+                                ]
+                            },
+                        }
+                    encoded = json.dumps(body).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(encoded)))
+                    self.end_headers()
+                    self.wfile.write(encoded)
+
+                def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                    pass
+
+            server = http.server.HTTPServer(("127.0.0.1", 0), MockQmdHandler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                hits = cam_recall.recall(
+                    vault,
+                    query="how do we handle charging customers on plan switches",
+                    limit=6,
+                    use_qmd=True,
+                    qmd_endpoint=f"http://127.0.0.1:{port}/mcp",
+                )
+                self.assertTrue(hits)
+                self.assertEqual(hits[0][0].note_id, "dom-billing-proration")
+                self.assertIn("qmd-vector", hits[0][1])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class TestCamMcpServer(unittest.TestCase):
+    def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            env = dict(os.environ)
+            env["CAM_VAULT"] = str(vault)
+            env["CAM_QMD_URL"] = "http://127.0.0.1:1/mcp"  # offline port -> instant local BM25F fallback
+
+            messages = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cam_save",
+                        "arguments": {
+                            "note_id": "con-postgres-migrations",
+                            "project": "global",
+                            "summary": "Always use zero-downtime expand-and-contract migrations.",
+                            "tags": ["postgres", "migrations"],
+                            "body": "# Postgres Migrations\n\n- Never drop a column in the same release as code reads it.\n",
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cam_search",
+                        "arguments": {"query": "zero downtime postgres migration"},
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cam_get",
+                        "arguments": {"note_id": "[[con-postgres-migrations]]"},
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cam_get",
+                        "arguments": {"note_id": "../secret"},
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "cam_handoff",
+                        "arguments": {
+                            "active_goal": "Standardize DB migrations across services",
+                            "recent_changes": ["Added con-postgres-migrations to shared vault"],
+                            "verification_status": "All unit tests pass",
+                            "next_step": "Apply standard to billing service",
+                            "relevant_links": ["[[con-postgres-migrations]] — migration rule"],
+                        },
+                    },
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 8,
+                    "method": "tools/call",
+                    "params": {"name": "unknown_tool", "arguments": {}},
+                },
+            ]
+
+            payload = "".join(json.dumps(m) + "\n" for m in messages)
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "cam_mcp.py")],
+                input=payload,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=True,
+                timeout=30,
+            )
+            replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            self.assertEqual(len(replies), 8)  # notification yields no response
+
+            init_r, list_r, save_r, search_r, get_r, bad_get_r, handoff_r, bad_tool_r = replies
+            self.assertEqual(init_r["result"]["serverInfo"]["name"], "cam")
+            self.assertEqual(
+                [t["name"] for t in list_r["result"]["tools"]],
+                ["cam_search", "cam_get", "cam_save", "cam_handoff"],
+            )
+            self.assertFalse(save_r["result"]["isError"])
+            self.assertIn("con-postgres-migrations", search_r["result"]["content"][0]["text"])
+            self.assertIn("expand-and-contract", (vault / "INDEX.md").read_text(encoding="utf-8"))
+            self.assertIn("Never drop a column", get_r["result"]["content"][0]["text"])
+            self.assertTrue(bad_get_r["result"]["isError"])
+            self.assertFalse(handoff_r["result"]["isError"])
+            self.assertEqual(bad_tool_r["error"]["code"], -32602)
+
+            # Resulting vault satisfies every CAM invariant
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+
+class TestDualAgentHooks(unittest.TestCase):
+    def _run_hook(self, payload: dict) -> dict | None:
+        out = io.StringIO()
+        code = cam_hook.main(io.StringIO(json.dumps(payload)), out)
+        self.assertEqual(code, 0)
+        raw = out.getvalue().strip()
+        return json.loads(raw) if raw else None
+
+    def test_claude_and_antigravity_hooks_use_global_vault(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / "global-cam"
+            other_repo = Path(tmp) / "some-project"
+            other_repo.mkdir()
+            init_cam.init_vault(vault, git_init=False)
+
+            old_vault = os.environ.get("CAM_VAULT")
+            os.environ["CAM_VAULT"] = str(vault)
+            try:
+                # SessionStart from an arbitrary repo injects the shared global vault
+                claude_resp = self._run_hook({"hook_event_name": "SessionStart", "cwd": str(other_repo)})
+                assert claude_resp is not None
+                ctx = claude_resp["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("INDEX.md", ctx)
+                self.assertIn("handoff-current.md", ctx)
+
+                # Bulk dump denied
+                deny = self._run_hook(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "cwd": str(other_repo),
+                        "tool_name": "Bash",
+                        "tool_input": {"command": f"ls {vault}"},
+                    }
+                )
+                assert deny is not None
+                self.assertEqual(deny["hookSpecificOutput"]["permissionDecision"], "deny")
+
+                # Targeted rg fallback allowed
+                allow_rg = self._run_hook(
+                    {
+                        "hook_event_name": "PreToolUse",
+                        "cwd": str(other_repo),
+                        "tool_name": "Bash",
+                        "tool_input": {"command": f'rg -n "^tags:.*auth" {vault}'},
+                    }
+                )
+                self.assertIsNone(allow_rg)
+
+                # Antigravity SessionStart & PreToolUse
+                ag_resp = self._run_hook(
+                    {"hookEventName": "SessionStart", "conversationId": "c1", "cwd": str(other_repo)}
+                )
+                assert ag_resp is not None
+                msg = ag_resp["injectSteps"][0]["systemMessage"]["systemMessage"]
+                self.assertIn("INDEX.md", msg)
+
+                ag_deny = self._run_hook(
+                    {
+                        "hookEventName": "PreToolUse",
+                        "cwd": str(other_repo),
+                        "toolCall": {"name": "list_dir", "args": {"DirectoryPath": str(vault)}},
+                    }
+                )
+                assert ag_deny is not None
+                self.assertEqual(ag_deny["decision"], "deny")
+
+                ag_allow = self._run_hook(
+                    {
+                        "hookEventName": "PreToolUse",
+                        "cwd": str(other_repo),
+                        "toolCall": {"name": "list_dir", "args": {"DirectoryPath": str(other_repo)}},
+                    }
+                )
+                self.assertEqual(ag_allow, {})
+            finally:
+                if old_vault is None:
+                    os.environ.pop("CAM_VAULT", None)
+                else:
+                    os.environ["CAM_VAULT"] = old_vault
+
+    def test_hook_never_crashes_on_malformed_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = tmp
+            try:
+                out = io.StringIO()
+                code = cam_hook.main(io.StringIO("{not-json"), out)
+                self.assertEqual(code, 0)
+                self.assertEqual(out.getvalue(), "")
+            finally:
+                if old is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old
+
+
+class TestInstallCam(unittest.TestCase):
+    def test_global_install_creates_global_vault_bundles_mcp_and_safe_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            fake_home.mkdir()
+
+            install_cam.install_global(
+                home_dir=fake_home,
+                targets={"claude", "antigravity", "agents"},
+                with_qmd_mcp=True,
+                init_vault=True,
+                link_mode="auto",
+            )
+
+            # Shared global vault initialized at <home>/.cam
+            global_vault = fake_home / ".cam"
+            self.assertTrue((global_vault / "INDEX.md").is_file())
+            self.assertTrue((global_vault / "handoff-current.md").is_file())
+            self.assertEqual(validate_cam.validate_vault(global_vault), [])
+
+            ag_dir = fake_home / ".gemini" / "config" / "plugins" / "cam"
+            claude_dir = fake_home / ".claude" / "plugins" / "cam"
+
+            # Bundled runtime scripts + MCP configs wired to cam_mcp.py
+            for plugin_dir in (ag_dir, claude_dir):
+                for script in install_cam.RUNTIME_SCRIPTS:
+                    self.assertTrue((plugin_dir / "scripts" / script).is_file())
+                self.assertTrue((plugin_dir / install_cam.INSTALL_MARKER).is_file())
+
+            ag_mcp = json.loads((ag_dir / "mcp_config.json").read_text(encoding="utf-8"))
+            self.assertIn("cam", ag_mcp["mcpServers"])
+            self.assertIn("cam-qmd", ag_mcp["mcpServers"])
+            self.assertFalse((ag_dir / "skills" / "cam" / "SKILL.md").is_symlink())
+
+            claude_mcp = json.loads((claude_dir / ".mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("cam", claude_mcp["mcpServers"])
+            self.assertIn("qmd", claude_mcp["mcpServers"])
+
+            # Never touches ~/.gemini/config/config.json
+            self.assertFalse((fake_home / ".gemini" / "config" / "config.json").exists())
+
+            # Uninstall removes owned plugin directories while preserving ~/.cam/ memory vault
+            install_cam.uninstall_global(fake_home, {"claude", "antigravity", "agents"})
+            self.assertFalse(ag_dir.exists())
+            self.assertFalse(claude_dir.exists())
+            self.assertFalse((fake_home / ".agents" / "skills" / "cam").exists())
+            self.assertTrue((global_vault / "INDEX.md").is_file())
+
+            # Refuses to overwrite or uninstall an unowned directory
+            ag_dir.mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                install_cam.install_global(fake_home, {"antigravity"}, init_vault=False)
+            actions = install_cam.uninstall_global(fake_home, {"antigravity"})
+            self.assertTrue(any("skipped" in a for a in actions))
+            self.assertTrue(ag_dir.exists())
+
+    def test_workspace_install_preserves_existing_and_supports_local_vault(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "sample-project"
+            ws.mkdir()
+
+            (ws / ".mcp.json").write_text(
+                json.dumps({"mcpServers": {"existing": {"command": "echo"}}}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            (ws / "AGENTS.md").write_text("# Existing Project Rules\n- Be neat.\n", encoding="utf-8")
+
+            install_cam.install_workspace(
+                ws, link_mode="auto", local_vault=True, with_antigravity_plugin=True
+            )
+
+            merged_mcp = json.loads((ws / ".mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("existing", merged_mcp["mcpServers"])
+            self.assertIn("cam", merged_mcp["mcpServers"])
+            self.assertEqual(merged_mcp["mcpServers"]["cam"]["env"]["CAM_VAULT"], str(ws / ".cam"))
+            self.assertEqual(validate_cam.validate_vault(ws / ".cam"), [])
+
+            # Re-run is idempotent
+            install_cam.install_workspace(ws, link_mode="auto", local_vault=True)
+            agents_text = (ws / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_text.count("<!-- CAM:START -->"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

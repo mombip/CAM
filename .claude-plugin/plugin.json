@@ -1,0 +1,10 @@
+{
+  "name": "cam",
+  "version": "1.2.0",
+  "description": "Common Agents Memory for multi-agent workflows",
+  "skills": [
+    "./.claude/skills/cam"
+  ],
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}

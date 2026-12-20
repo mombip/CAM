@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Initialize the shared `~/.cam/` Common Agents Memory vault (or a custom vault).
+
+Cross-platform (Windows, macOS, Linux) with zero third-party dependencies.
+By default initializes the global cross-project vault at `~/.cam/` (overridable
+via `CAM_VAULT` or `--vault`), optionally initializing a local Git repository
+inside `~/.cam/` for full version history across projects.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+REPO_ROOT = SCRIPT_DIR.parent
+TEMPLATES_DIR = REPO_ROOT / "templates" / "cam"
+
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+try:
+    import cam_paths
+except ImportError:
+    cam_paths = None  # Standalone stdin execution fallback
+
+VALID_PREFIXES = ("arch-", "dec-", "con-", "bug-", "dom-")
+SLUG_RE = re.compile(r"^(arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+FALLBACK_INDEX_MD = """# CAM — Master Index
+
+> Strictly **< 100 lines**. Shared cross-project memory vault (`~/.cam/`).
+> One bullet per atomic note: `- [[note-id]] — <1-line summary> [tag1, tag2]`
+
+## Architecture (`arch-`)
+<!-- Add arch-* notes here -->
+
+## Decisions (`dec-`)
+<!-- Add dec-* notes here -->
+
+## Conventions (`con-`)
+<!-- Add con-* notes here -->
+
+## Bugs & Fixes (`bug-`)
+<!-- Add bug-* notes here -->
+
+## Domain Logic (`dom-`)
+<!-- Add dom-* notes here -->
+"""
+
+FALLBACK_HANDOFF_MD = """# Handoff — Current Session State
+
+> Strictly **< 60 lines**. Update before ending a session or switching agents.
+
+## Active Goal
+- Not set yet. Define the current task objective and project here.
+
+## Recent Changes
+- Initialized `~/.cam/` Common Agents Memory vault.
+
+## Verification Status
+- Not yet run.
+
+## Next Concrete Step
+- Record durable cross-project standards, architecture, decisions, or bug fixes as atomic `<80`-line notes in `~/.cam/`.
+
+## Relevant Links ([[note-id]])
+- None yet. Add `[[note-id]]` references as notes are created.
+"""
+
+VAULT_GITIGNORE = """.obsidian/workspace*.json
+.qmd/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+Thumbs.db
+"""
+
+
+def _default_vault_path() -> Path:
+    if cam_paths is not None:
+        return cam_paths.vault_dir()
+    return Path("~/.cam").expanduser().resolve()
+
+
+def _load_template(filename: str, fallback: str) -> str:
+    candidate = TEMPLATES_DIR / filename
+    if candidate.is_file():
+        return candidate.read_text(encoding="utf-8")
+    return fallback
+
+
+def init_vault(
+    vault_path: Path | None = None,
+    force: bool = False,
+    git_init: bool = False,
+) -> tuple[Path, list[str]]:
+    """Create `INDEX.md` and `handoff-current.md` inside `vault_path` (default: `~/.cam/`)."""
+    cam_dir = (vault_path or _default_vault_path()).expanduser().resolve()
+    cam_dir.mkdir(parents=True, exist_ok=True)
+
+    actions: list[str] = []
+    files = {
+        "INDEX.md": _load_template("INDEX.md", FALLBACK_INDEX_MD),
+        "handoff-current.md": _load_template("handoff-current.md", FALLBACK_HANDOFF_MD),
+    }
+
+    for name, content in files.items():
+        dest = cam_dir / name
+        if dest.exists() and not force:
+            actions.append(f"kept existing {dest}")
+            continue
+        dest.write_text(content, encoding="utf-8", newline="\n")
+        actions.append(f"wrote {dest}")
+
+    gitignore_path = cam_dir / ".gitignore"
+    if not gitignore_path.exists():
+        gitignore_path.write_text(VAULT_GITIGNORE, encoding="utf-8", newline="\n")
+        actions.append(f"wrote {gitignore_path}")
+
+    if git_init and not (cam_dir / ".git").exists():
+        git_bin = shutil.which("git")
+        if git_bin:
+            res = subprocess.run(
+                [git_bin, "init"],
+                cwd=str(cam_dir),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode == 0:
+                actions.append(f"initialized git repository in {cam_dir}")
+
+    return cam_dir, actions
+
+
+def create_note(
+    vault_path: Path | None,
+    note_id: str,
+    title: str | None = None,
+    tags: list[str] | None = None,
+    links: list[str] | None = None,
+    source_files: list[str] | None = None,
+    project: str = "global",
+    summary: str | None = None,
+    body_text: str | None = None,
+    force: bool = False,
+) -> Path:
+    """Create or update an atomic `<prefix>-<slug>.md` note (<80 lines) and register in INDEX.md."""
+    if not SLUG_RE.match(note_id):
+        raise ValueError(
+            f"Invalid note id '{note_id}'. Must match <prefix>-<kebab-slug> "
+            f"with prefix in {VALID_PREFIXES}."
+        )
+
+    cam_dir = (vault_path or _default_vault_path()).expanduser().resolve()
+    if not (cam_dir / "INDEX.md").is_file():
+        init_vault(cam_dir, force=False)
+
+    note_path = cam_dir / f"{note_id}.md"
+    if note_path.exists() and not force:
+        raise FileExistsError(f"Note already exists: {note_path} (use --force to overwrite)")
+
+    today = dt.date.today().isoformat()
+    clean_tags = [t.strip() for t in (tags or []) if t.strip()]
+    clean_links = [l.strip() for l in (links or []) if l.strip()]
+    clean_sources = [s.strip() for s in (source_files or []) if s.strip()]
+    clean_project = (project or "global").strip() or "global"
+    display_title = title or note_id.split("-", 1)[1].replace("-", " ").title()
+    summary_text = summary or f"Notes on {display_title.lower()}."
+
+    if body_text and body_text.strip():
+        rendered_body = body_text.strip() + "\n"
+    else:
+        rendered_body = (
+            f"# {display_title}\n\n"
+            "## Summary\n"
+            f"- {summary_text}\n\n"
+            "## Details\n"
+            "- Add concise, high-signal facts here (keep total file strictly < 80 lines).\n"
+        )
+
+    note_content = (
+        "---\n"
+        f"id: {note_id}\n"
+        f"project: {clean_project}\n"
+        f"tags: [{', '.join(clean_tags)}]\n"
+        f"links: [{', '.join(clean_links)}]\n"
+        f"source_files: [{', '.join(clean_sources)}]\n"
+        f"updated: {today}\n"
+        "---\n\n"
+        f"{rendered_body}"
+    )
+
+    line_count = len(note_content.splitlines())
+    if line_count >= 80:
+        raise ValueError(
+            f"Note '{note_id}' has {line_count} lines (must be strictly < 80 lines; split into two linked notes)."
+        )
+
+    note_path.write_text(note_content, encoding="utf-8", newline="\n")
+    _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
+    return note_path
+
+
+def _upsert_index_entry(
+    index_path: Path,
+    note_id: str,
+    summary_text: str,
+    tags: list[str],
+    project: str = "global",
+) -> None:
+    if not index_path.is_file():
+        return
+    index_text = index_path.read_text(encoding="utf-8")
+    display_tags = list(tags)
+    if project and project != "global" and project not in display_tags:
+        display_tags.append(project)
+    tag_suffix = f" [{', '.join(display_tags)}]" if display_tags else ""
+    bullet = f"- [[{note_id}]] — {summary_text}{tag_suffix}"
+
+    existing_re = re.compile(rf"^- \[\[{re.escape(note_id)}\]\].*$", re.MULTILINE)
+    if existing_re.search(index_text):
+        updated = existing_re.sub(bullet, index_text, count=1)
+        index_path.write_text(updated, encoding="utf-8", newline="\n")
+        return
+
+    prefix_marker = {
+        "arch-": "<!-- Add arch-* notes here -->",
+        "dec-": "<!-- Add dec-* notes here -->",
+        "con-": "<!-- Add con-* notes here -->",
+        "bug-": "<!-- Add bug-* notes here -->",
+        "dom-": "<!-- Add dom-* notes here -->",
+    }
+    prefix = note_id.split("-", 1)[0] + "-"
+    marker = prefix_marker[prefix]
+    if marker in index_text:
+        updated = index_text.replace(marker, f"{bullet}\n{marker}", 1)
+    else:
+        updated = index_text.rstrip("\n") + "\n" + bullet + "\n"
+    index_path.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Initialize the shared ~/.cam/ Common Agents Memory vault (or a custom vault path)."
+    )
+    parser.add_argument(
+        "--vault",
+        metavar="DIR",
+        help="Vault directory path (default: $CAM_VAULT or ~/.cam).",
+    )
+    parser.add_argument(
+        "--local",
+        metavar="REPO_DIR",
+        help="Optional: initialize a repo-local <REPO_DIR>/.cam vault instead of global ~/.cam.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing INDEX.md and handoff-current.md (or existing --new-note).",
+    )
+    parser.add_argument(
+        "--no-git",
+        action="store_true",
+        help="Do not run `git init` inside the global ~/.cam vault.",
+    )
+    parser.add_argument(
+        "--with-qmd",
+        action="store_true",
+        help="Also register and index the vault with @tobilu/qmd if installed.",
+    )
+    parser.add_argument(
+        "--collection",
+        default="cam",
+        help="QMD collection name when used with --with-qmd (default: cam).",
+    )
+    parser.add_argument(
+        "--new-note",
+        metavar="NOTE_ID",
+        help="Optional: scaffold a new atomic note (e.g. con-code-style) and register it in INDEX.md.",
+    )
+    parser.add_argument("--title", help="Title for --new-note.")
+    parser.add_argument(
+        "--project",
+        default="global",
+        help="Project scope tag for --new-note (default: global).",
+    )
+    parser.add_argument("--tags", default="", help="Comma-separated tags for --new-note.")
+    parser.add_argument("--links", default="", help="Comma-separated related note IDs for --new-note.")
+    parser.add_argument(
+        "--source-files", default="", help="Comma-separated source file paths for --new-note."
+    )
+    parser.add_argument("--summary", help="One-line summary for --new-note and INDEX.md.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.local:
+        vault_path = Path(args.local).expanduser().resolve() / ".cam"
+        run_git = False
+    elif args.vault:
+        vault_path = Path(args.vault).expanduser().resolve()
+        run_git = not args.no_git
+    else:
+        vault_path = _default_vault_path()
+        run_git = not args.no_git
+
+    cam_dir, actions = init_vault(vault_path, force=args.force, git_init=run_git)
+    for action in actions:
+        print(f"[cam:init] {action}")
+
+    if args.new_note:
+        try:
+            note_path = create_note(
+                vault_path=cam_dir,
+                note_id=args.new_note,
+                title=args.title,
+                tags=[t for t in args.tags.split(",") if t.strip()],
+                links=[l for l in args.links.split(",") if l.strip()],
+                source_files=[s for s in args.source_files.split(",") if s.strip()],
+                project=args.project,
+                summary=args.summary,
+                force=args.force,
+            )
+            print(f"[cam:init] created note {note_path}")
+        except (ValueError, FileExistsError) as exc:
+            print(f"[cam:init] error: {exc}", file=sys.stderr)
+            return 1
+
+    if args.with_qmd:
+        qmd_script = SCRIPT_DIR / "qmd_sync.py"
+        if qmd_script.is_file():
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(qmd_script),
+                    "sync",
+                    "--vault",
+                    str(cam_dir),
+                    "--collection",
+                    args.collection,
+                ],
+                check=False,
+            )
+            if proc.returncode != 0:
+                print(
+                    "[cam:init] warning: QMD sync did not complete; zero-dependency BM25F search still works.",
+                    file=sys.stderr,
+                )
+
+    print(f"[cam:init] vault ready at {cam_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

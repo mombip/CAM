@@ -1,0 +1,183 @@
+---
+name: cam
+description: >-
+  Common Agents Memory (CAM) protocol for persistent, low-token, cross-project
+  multi-agent memory inside `~/.cam/` (overridable via `CAM_VAULT`). Use at
+  session start, before broad codebase searches, when recording durable
+  cross-project standards/architectural/domain/bug findings, and before ending
+  a session or handing off to another AI agent.
+---
+
+# CAM — Common Agents Memory Protocol
+
+CAM gives multiple AI agents (Claude Code, Google Antigravity, Codex, and other
+MCP/skill-compatible agents) a **shared, cross-project**, Git-friendly,
+low-token memory vault in **`~/.cam/`** (overridable via `CAM_VAULT`), so every
+project benefits from your accumulated standards, patterns, decisions, and fixes.
+
+## Hard Limits (Non-Negotiable)
+
+| File | Max Lines | Purpose |
+| :--- | :--- | :--- |
+| `~/.cam/INDEX.md` | **< 100 lines** | Compact master table of contents (one bullet per note) |
+| `~/.cam/handoff-current.md` | **< 60 lines** | Rolling session state for instant agent handoff |
+| `~/.cam/<prefix>-<slug>.md` | **< 80 lines** | One atomic topic per note with YAML frontmatter |
+
+- **Progressive Disclosure Only:** NEVER dump, concatenate, or recursively list
+  all files in `~/.cam/`. Read only `INDEX.md`, `handoff-current.md`, and the
+  specific notes returned by search or `[[note-id]]` wikilinks.
+- **No Secrets or Noise:** Never store API keys, credentials, raw chat logs,
+  temporary command outputs, or copied source files in `~/.cam/`.
+
+---
+
+## 1. Session Start
+
+Before exploring the workspace or running broad searches:
+
+1. Check the `SessionStart` injected context (or call `cam_get` on `INDEX.md`
+   and `handoff-current.md`).
+2. Follow **only** the `[[note-id]]` wikilinks relevant to the current task
+   using `cam_get`.
+
+---
+
+## 2. Search Before Scanning
+
+Always query CAM memory before running broad repository-wide searches.
+
+### Primary: Built-In Hybrid `cam` MCP Server (Zero-Dependency + Automatic QMD Fusion)
+
+The bundled `cam` MCP server (`scripts/cam_mcp.py`) runs with zero external
+dependencies on `~/.cam/` and **automatically blends `@tobilu/qmd` semantic
+vector search** whenever QMD is running at `http://localhost:8181/mcp`
+(collection `cam`):
+
+1. **Hybrid Search (`cam_search`):**
+   Call `cam_search` with `query` (and optional `terms`, `tags`, `prefix`, or
+   `project`). It searches **all projects + global standards**, gently boosts
+   notes matching the current project, fuses QMD vector hits when QMD is
+   online, and expands 1-hop `[[note-id]]` graph neighbors — returning at most
+   6 compact lines.
+2. **Targeted Retrieval (`cam_get`):**
+   Call `cam_get` with the returned `note_id` (or `[[note-id]]`) to read only
+   the 1–3 specific notes you need.
+3. *(Optional)* If the standalone `qmd` MCP server is also registered directly,
+   `qmd_search`, `qmd_vector_search`, and `qmd_get` operate on the exact same
+   `~/.cam/` vault.
+
+### CLI & Zero-Dependency Fallback (When MCP Is Unavailable)
+
+If MCP tools are unavailable in a shell or subagent, fall back immediately:
+
+1. **Built-in Hybrid CLI (`scripts/cam_recall.py`):**
+   ```bash
+   python scripts/cam_recall.py "<question or keywords>"
+   python scripts/cam_recall.py --tags auth,session --prefix dec
+   ```
+2. **Scan `~/.cam/INDEX.md` first** for matching summaries and `[tags]`.
+3. **Search by YAML frontmatter tags:**
+   ```bash
+   rg -n "^tags:.*\b<tag>\b" ~/.cam/
+   # POSIX grep fallback:
+   grep -rnE "^tags:.*<tag>" ~/.cam/
+   ```
+4. **Traverse `[[note-id]]` wikilinks / backlinks:**
+   ```bash
+   rg -n "\[\[<note-id>\]\]" ~/.cam/
+   # POSIX grep fallback:
+   grep -rn "\[\[<note-id>\]\]" ~/.cam/
+   ```
+5. **Search by keyword (matching filenames only first to save tokens):**
+   ```bash
+   rg -il "<keyword>" ~/.cam/
+   # POSIX grep fallback:
+   grep -ril "<keyword>" ~/.cam/
+   ```
+6. Read only the matched `~/.cam/<prefix>-<slug>.md` files (1–3 notes at a time).
+
+---
+
+## 3. Write & Curate Atomic Notes
+
+Record durable discoveries that will help future sessions **across all your
+projects**: cross-project standards, reusable architecture patterns,
+non-obvious decisions, tricky bug root causes, or core domain rules.
+
+### Naming Prefixes
+
+Every topic note lives at `~/.cam/<prefix>-<slug>.md` (lowercase kebab-case):
+
+- `arch-` — System design, reusable patterns, data flows, module boundaries.
+- `dec-` — Architectural decisions, trade-offs, rejected alternatives.
+- `con-` — Cross-project or repo conventions, standards, workflow rules.
+- `bug-` — Root causes, subtle regressions, environment quirks, verified fixes.
+- `dom-` — Core domain logic, business rules, state machines, edge cases.
+
+### Required Note Schema (< 80 Lines)
+
+```markdown
+---
+id: <prefix>-<slug>
+project: global
+tags: [tag1, tag2]
+links: [related-note-id]
+source_files: [optional/path/to/file]
+updated: YYYY-MM-DD
+---
+
+# <Concise Topic Title>
+
+<Tight, high-signal facts, constraints, and rationale. Prefer bullets over prose.>
+
+## Details
+- Reference related notes inline using `[[related-note-id]]`.
+- Point to authoritative files rather than pasting large code blocks.
+```
+
+Set `project: global` for reusable cross-project standards/lessons, or
+`project: <repo-name>` for repo-specific facts (still searchable from any
+project!).
+
+### Curation Rules
+
+1. **Use `cam_save` MCP tool** (preferred): validates the `<80`-line limit,
+   updates `~/.cam/INDEX.md` automatically, and triggers `qmd update` if QMD is
+   installed.
+2. **Stay Atomic (< 80 lines):** If a note grows past ~70 lines, split it into
+   two focused notes linked with `[[note-id]]`.
+3. **Update Existing Notes First:** Prefer editing an existing note and bumping
+   its `updated: YYYY-MM-DD` date over creating near-duplicate notes.
+4. **Keep `~/.cam/INDEX.md` in Sync (< 100 lines):**
+   One bullet per note: `- [[note-id]] — <1-line summary> [tag1, tag2]`.
+   If `INDEX.md` approaches 95 lines, merge or prune obsolete notes.
+
+---
+
+## 4. Session End / Agent Switch
+
+Before ending a session or handing off to another agent, call **`cam_handoff`**
+(or update `~/.cam/handoff-current.md`, strictly **< 60 lines**) using these
+exact 5 sections:
+
+```markdown
+# Handoff — Current Session State
+
+## Active Goal
+- <1–2 lines stating the concrete objective and project in progress>
+
+## Recent Changes
+- <Bulleted summary of files modified or decisions made>
+
+## Verification Status
+- <Tests/builds/checks run and their pass/fail status, or "Not yet run">
+
+## Next Concrete Step
+- <The single most actionable next step for the resuming agent>
+
+## Relevant Links ([[note-id]])
+- [[note-id]] — <why it matters for the next step>
+```
+
+Keep handoffs factual, concise, and self-contained so the next agent can resume
+without reading prior chat transcripts.

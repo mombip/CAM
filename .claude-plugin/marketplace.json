@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "cam",
+  "description": "Common Agents Memory (CAM): shared, persistent, low-token Markdown memory (.cam/) for multi-agent workflows.",
+  "owner": {
+    "name": "CAM Contributors"
+  },
+  "plugins": [
+    {
+      "name": "cam",
+      "description": "Common Agents Memory for multi-agent workflows (.cam/ vault, QMD hybrid search, progressive-disclosure hooks & skill).",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

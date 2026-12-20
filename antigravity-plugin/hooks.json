@@ -1,0 +1,23 @@
+{
+  "cam": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 \"./scripts/cam_hook.py\"",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|find_by_name|list_dir",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"./scripts/cam_hook.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

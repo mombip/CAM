@@ -1,0 +1,11 @@
+{
+  "name": "cam",
+  "displayName": "CAM — Common Agents Memory",
+  "version": "1.2.0",
+  "description": "Shared cross-project Markdown memory vault (~/.cam/) with progressive disclosure, built-in zero-dependency BM25F + wikilink MCP server, and seamless @tobilu/qmd vector hybrid search.",
+  "suggestedPrompts": [
+    "Search our shared ~/.cam/ memory for cross-project standards and active handoff context",
+    "Record these architectural decisions and conventions into ~/.cam/ using cam_save",
+    "Update ~/.cam/handoff-current.md with cam_handoff so the next agent resumes seamlessly"
+  ]
+}
