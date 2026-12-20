@@ -68,6 +68,9 @@ CAM/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
 │   ├── cam_recall.py                # Zero-dep BM25F + 1-hop wikilink + optional QMD hybrid CLI
+│   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + D3 Disjoint Force Graph + Reader)
+│   ├── cam_ui_html.py               # Self-contained frontend for CAM Memory Navigator
+│   ├── cam_git.py                   # Automatic vault Git commits & remote backup/sync CLI
 │   ├── cam_hook.py                  # Dual-agent lifecycle hook (Claude Code & Antigravity)
 │   ├── install_cam.py / .sh         # One-command global/workspace installer & safe `--uninstall`
 │   ├── init_cam.py / .sh            # `~/.cam/` vault initializer & atomic note scaffolder
@@ -243,6 +246,40 @@ python scripts/init_cam.py --new-note con-error-handling \
 
 # Validate ~/.cam/ invariants (line limits, frontmatter, index, wikilinks)
 python scripts/validate_cam.py
+```
+
+---
+
+## Visual Memory Structure & Graph Navigator (`scripts/cam_ui.py`)
+
+CAM includes a zero-dependency local web service (`http://127.0.0.1:8788`) for
+browsing your `~/.cam/` knowledge vault visually in **Split**, **Graph**, or
+**Reader** mode:
+
+- **Collapsible Structure Tree:** Group memories by **Category** (`arch-`,
+  `dec-`, `con-`, `bug-`, `dom-`), **Project**, or **Tags**, with pinned
+  `handoff-current.md` (<60L) and `INDEX.md` (<100L) plus instant BM25F search.
+- **Interactive D3 Disjoint Directed Force Graph:**
+  - *Disjoint force layout* (`forceX` + `forceY`) keeps disconnected subgraphs
+    and standalone notes centered in the viewport without drifting away.
+  - *Curved directed arcs with arrowheads* distinguish YAML `links:` (solid),
+    inline `[[note-id]]` wikilinks (dashed), dual links (highlighted), and
+    optional shared-tag clusters — so bidirectional `A ↔ B` links never overlap.
+  - Supports pan/zoom, node dragging, color-by-category or color-by-project,
+    and 1-hop ego-network spotlight on hover (with a built-in zero-dependency
+    offline force engine fallback when air-gapped).
+- **Markdown Content Reader & Backlinks Inspector:** Line-budget gauge
+  (`lines / 80`), clickable `#tag` chips and inline `[[note-id]]` wikilinks,
+  Raw/Rendered toggle, and bidirectional **← Incoming Backlinks** / **→ Outgoing
+  Links** cards.
+
+```bash
+# Start in the background and open http://127.0.0.1:8788 in your browser
+python scripts/cam_ui.py --daemon
+
+# Check status or stop the background UI service
+python scripts/cam_ui.py status
+python scripts/cam_ui.py stop
 ```
 
 ---

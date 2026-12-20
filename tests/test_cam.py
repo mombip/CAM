@@ -21,6 +21,7 @@ import cam_git  # noqa: E402
 import cam_hook  # noqa: E402
 import cam_mcp  # noqa: E402
 import cam_recall  # noqa: E402
+import cam_ui  # noqa: E402
 import init_cam  # noqa: E402
 import install_cam  # noqa: E402
 import validate_cam  # noqa: E402
@@ -912,6 +913,89 @@ class TestInstallCam(unittest.TestCase):
             install_cam.install_workspace(ws, link_mode="auto", local_vault=True)
             agents_text = (ws / "AGENTS.md").read_text(encoding="utf-8")
             self.assertEqual(agents_text.count("<!-- CAM:START -->"), 1)
+
+
+class TestCamUiNavigatorService(unittest.TestCase):
+    def test_ui_html_vault_graph_note_backlinks_and_search_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="arch-graph-store",
+                title="Graph Store",
+                project="CAM",
+                tags=["graph", "ui"],
+                summary="Stores atomic Markdown nodes and wikilink edges.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="dec-disjoint-force",
+                title="Disjoint Force Layout",
+                project="CAM",
+                tags=["d3", "graph"],
+                links=["arch-graph-store"],
+                body_text="# Disjoint Force Layout\n\n Connects to [[arch-graph-store]] with curved arcs.",
+                summary="Uses forceX/forceY so disconnected islands stay centered.",
+            )
+            # Disjoint standalone island note
+            init_cam.create_note(
+                vault,
+                note_id="con-standalone-rule",
+                title="Standalone Rule",
+                project="global",
+                tags=["conventions"],
+                summary="Isolated note with zero edges.",
+            )
+
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cam_ui.make_handler(vault))
+            port = httpd.server_address[1]
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def _get(path: str) -> tuple[int, str]:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    try:
+                        conn.request("GET", path)
+                        resp = conn.getresponse()
+                        return resp.status, resp.read().decode("utf-8")
+                    finally:
+                        conn.close()
+
+                st_html, html = _get("/")
+                self.assertEqual(st_html, 200)
+                self.assertIn("CAM Memory Navigator", html)
+                self.assertIn("forceX", html)
+                self.assertIn("linkArc", html)
+
+                st_v, raw_v = _get("/api/vault")
+                self.assertEqual(st_v, 200)
+                v_data = json.loads(raw_v)
+                self.assertEqual(len(v_data["nodes"]), 3)
+                self.assertEqual(len(v_data["links"]), 1)
+                edge = v_data["links"][0]
+                self.assertEqual(edge["source"], "dec-disjoint-force")
+                self.assertEqual(edge["target"], "arch-graph-store")
+                self.assertEqual(edge["kind"], "both")
+
+                # Backlink inspection on target node
+                st_n, raw_n = _get("/api/note?id=arch-graph-store")
+                self.assertEqual(st_n, 200)
+                n_data = json.loads(raw_n)
+                self.assertEqual([b["id"] for b in n_data["backlinks"]], ["dec-disjoint-force"])
+
+                # Path traversal blocked
+                st_bad, _ = _get("/api/note?id=../secret")
+                self.assertEqual(st_bad, 404)
+
+                # Live BM25F search endpoint
+                st_s, raw_s = _get("/api/search?q=curved+arcs")
+                self.assertEqual(st_s, 200)
+                s_data = json.loads(raw_s)
+                self.assertEqual(s_data["hits"][0]["id"], "dec-disjoint-force")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":
