@@ -973,6 +973,8 @@ class TestCamUiNavigatorService(unittest.TestCase):
                     "buildEdgeBundling",
                     "curveBundle",
                     "buildCirclePacking",
+                    "applyPackLabelVisibility",
+                    "updatePackLabels",
                     "d3.pack",
                     "buildAlluvialTagFlow",
                     "buildAdjacencyMatrix",

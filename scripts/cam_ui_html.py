@@ -827,6 +827,7 @@ function renderSubControls() {
       </select>
       <button class="btn ${state.packMetric === 'degree' ? 'active' : ''}" onclick="state.packMetric='degree';renderSubControls();renderVisualization();">Size: Links</button>
       <button class="btn ${state.packMetric === 'lines' ? 'active' : ''}" onclick="state.packMetric='lines';renderSubControls();renderVisualization();">Size: Lines</button>
+      <button class="btn ${state.showLabels ? 'active' : ''}" onclick="toggleLabels()" title="Show or hide circle labels">Labels</button>
       <button class="btn" onclick="if(gCtx.packZoomReset) gCtx.packZoomReset()">⊡ Reset Zoom</button>
     `;
   } else if (m === "alluvial") {
@@ -903,7 +904,7 @@ function renderVisualization(softUpdateOnly = false) {
   }
   if (gCtx.sim) { gCtx.sim.stop(); gCtx.sim = null; }
   if (gCtx.fallbackTimer) { clearInterval(gCtx.fallbackTimer); gCtx.fallbackTimer = null; }
-  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null;
+  gCtx.nodeSel = null; gCtx.linkSel = null; gCtx.packZoomReset = null; gCtx.updatePackSelection = null; gCtx.updatePackLabels = null;
 
   const svgEl = document.getElementById("graphSvg");
   const rect = svgEl.getBoundingClientRect();
@@ -1472,6 +1473,7 @@ function buildCirclePacking(svgEl, width, height, baseNodes, baseLinks) {
         drawPackRelationArcs(d.data.name);
       } else {
         d3.select(this).attr("stroke-opacity", 0.95);
+        showPackGroupTooltip(event, d);
       }
     })
     .on("mousemove", event => moveTooltip(event))
@@ -1510,6 +1512,15 @@ function buildCirclePacking(svgEl, width, height, baseNodes, baseLinks) {
 
   svg.on("click", (event) => zoomPack(event, root));
 
+  function applyPackLabelVisibility(k) {
+    labelSel.style("display", d => {
+      if (!state.showLabels) return "none";
+      if (d.parent === focus) return "inline";
+      if (!d.children && d.r * k >= 22) return "inline";
+      return "none";
+    });
+  }
+
   function zoomTo(v) {
     const k = (dim - 30) / v[2];
     view = v;
@@ -1521,12 +1532,8 @@ function buildCirclePacking(svgEl, width, height, baseNodes, baseLinks) {
       .attr("transform", d => {
         const yOff = d.children ? -(d.r * k) + 13 : 3;
         return `translate(${(d.x - v[0]) * k},${(d.y - v[1]) * k + yOff})`;
-      })
-      .style("display", d => {
-        if (d.parent === focus) return "inline";
-        if (!d.children && d.r * k >= 22) return "inline";
-        return "none";
       });
+    applyPackLabelVisibility(k);
 
     drawPackRelationArcs(state.nodesById[state.selectedId] ? state.selectedId : null);
   }
@@ -1570,6 +1577,9 @@ function buildCirclePacking(svgEl, width, height, baseNodes, baseLinks) {
   }
 
   gCtx.packZoomReset = () => zoomPack(null, root);
+  gCtx.updatePackLabels = () => {
+    if (view) applyPackLabelVisibility((dim - 30) / view[2]);
+  };
   gCtx.updatePackSelection = (selId) => {
     circleSel
       .attr("stroke", c => (!c.children && c.data.name === selId) ? "#ffffff" : (c.children ? (c.data.groupKind === "tag" ? "#388bfd" : groupColor(c.data.rawKey, c.data.groupKind)) : "#0d1117"))
@@ -2069,7 +2079,31 @@ function toggleTagEdges() {
 function toggleLabels() {
   state.showLabels = !state.showLabels;
   renderSubControls();
-  updateForceVisuals();
+  if (state.vizMode === "force") {
+    updateForceVisuals();
+  } else if (state.vizMode === "pack") {
+    if (gCtx.updatePackLabels) gCtx.updatePackLabels();
+  } else {
+    renderVisualization();
+  }
+}
+
+function showPackGroupTooltip(event, d) {
+  if (!d) return;
+  const tip = document.getElementById("graphTooltip");
+  const leafCount = d.leaves ? d.leaves().length : 0;
+  const kindLabel = d.data.groupKind === "tag" ? "Tag cluster" : (d.data.groupKind === "project" ? "Project" : "Category");
+  const col = d.data.groupKind === "tag" ? "#58a6ff" : groupColor(d.data.rawKey, d.data.groupKind);
+  tip.innerHTML = `
+    <div style="font-family:var(--font-mono);font-weight:700;color:${col};margin-bottom:3px;">
+      ${escHtml(d.data.name)}
+    </div>
+    <div style="font-size:11px;color:var(--text-muted);">
+      ${escHtml(kindLabel)} · <b>${leafCount}</b> ${leafCount === 1 ? "note" : "notes"} (click to zoom)
+    </div>
+  `;
+  tip.style.display = "block";
+  moveTooltip(event);
 }
 
 function showNodeTooltip(event, d) {
