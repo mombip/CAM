@@ -68,7 +68,7 @@ CAM/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
 │   ├── cam_recall.py                # Zero-dep BM25F + 1-hop wikilink + optional QMD hybrid CLI
-│   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + D3 Disjoint Force Graph + Reader)
+│   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + 5 D3 Graph/Group Views + Reader)
 │   ├── cam_ui_html.py               # Self-contained frontend for CAM Memory Navigator
 │   ├── cam_git.py                   # Automatic vault Git commits & remote backup/sync CLI
 │   ├── cam_hook.py                  # Dual-agent lifecycle hook (Claude Code & Antigravity)
@@ -253,21 +253,35 @@ python scripts/validate_cam.py
 ## Visual Memory Structure & Graph Navigator (`scripts/cam_ui.py`)
 
 CAM includes a zero-dependency local web service (`http://127.0.0.1:8788`) for
-browsing your `~/.cam/` knowledge vault visually in **Split**, **Graph**, or
+browsing your `~/.cam/` knowledge vault visually in **Split**, **Canvas**, or
 **Reader** mode:
 
 - **Collapsible Structure Tree:** Group memories by **Category** (`arch-`,
   `dec-`, `con-`, `bug-`, `dom-`), **Project**, or **Tags**, with pinned
   `handoff-current.md` (<60L) and `INDEX.md` (<100L) plus instant BM25F search.
-- **Interactive D3 Disjoint Directed Force Graph:**
-  - *Disjoint force layout* (`forceX` + `forceY`) keeps disconnected subgraphs
-    and standalone notes centered in the viewport without drifting away.
-  - *Curved directed arcs with arrowheads* distinguish YAML `links:` (solid),
-    inline `[[note-id]]` wikilinks (dashed), dual links (highlighted), and
-    optional shared-tag clusters — so bidirectional `A ↔ B` links never overlap.
-  - Supports pan/zoom, node dragging, color-by-category or color-by-project,
-    and 1-hop ego-network spotlight on hover (with a built-in zero-dependency
-    offline force engine fallback when air-gapped).
+- **5 Switchable D3.js Relation, Tag & Group Visualizations:**
+  1. **Force (`Force` + Convex Group Hulls):** *Disjoint force-directed layout*
+     (`forceX` + `forceY`) keeps disconnected islands centered, *curved directed
+     arcs* distinguish YAML `links:` (solid), inline `[[note-id]]` wikilinks
+     (dashed), dual links (highlighted), and optional shared-tag edges, and
+     toggleable **Convex Cluster Hulls** (`d3.polygonHull`) outline project or
+     category territories (with a built-in zero-dependency offline force
+     fallback when air-gapped).
+  2. **Hierarchical Edge Bundling (`Edge Bundle`):** Radial `d3.cluster` ring
+     grouped by **Project** or **Category** (`d3.arc` outer segments) with
+     `d3.curveBundle.beta(0.85)` B-spline splines color-coded by direction
+     (`→` outgoing cyan, `←` incoming backlink green, `↔` bidirectional gold).
+  3. **Zoomable Circle Packing (`Circle Pack`):** Nested `d3.pack` bubbles with
+     smooth `d3.interpolateZoom` drill-down across `Project → Category`,
+     `Category → Project`, or `#Tag Clusters`, sized by link degree or line
+     count, plus cross-cluster link arcs overlaid on hover/selection.
+  4. **Alluvial Tag & Group Flow (`Tag Flow`):** 3-column Sankey/Alluvial ribbon
+     diagram (`Projects ⇄ Notes ⇄ #Tags`) tracing how projects fan into atomic
+     notes and shared `#tags`, with full pathway hover highlighting and
+     click-to-filter.
+  5. **Adjacency & Shared-Tag Matrix (`Matrix`):** *Les Misérables*-style `N × N`
+     co-occurrence grid reorderable by **Category**, **Project**, or **Links**,
+     revealing dense link blocks alongside shared `#tag` overlap.
 - **Markdown Content Reader & Backlinks Inspector:** Line-budget gauge
   (`lines / 80`), clickable `#tag` chips and inline `[[note-id]]` wikilinks,
   Raw/Rendered toggle, and bidirectional **← Incoming Backlinks** / **→ Outgoing

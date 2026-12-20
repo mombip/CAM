@@ -965,8 +965,19 @@ class TestCamUiNavigatorService(unittest.TestCase):
                 st_html, html = _get("/")
                 self.assertEqual(st_html, 200)
                 self.assertIn("CAM Memory Navigator", html)
-                self.assertIn("forceX", html)
-                self.assertIn("linkArc", html)
+                for marker in (
+                    "forceX",
+                    "linkArc",
+                    "polygonHull",
+                    "buildForceGraph",
+                    "buildEdgeBundling",
+                    "curveBundle",
+                    "buildCirclePacking",
+                    "d3.pack",
+                    "buildAlluvialTagFlow",
+                    "buildAdjacencyMatrix",
+                ):
+                    self.assertIn(marker, html)
 
                 st_v, raw_v = _get("/api/vault")
                 self.assertEqual(st_v, 200)
