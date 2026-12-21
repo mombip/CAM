@@ -102,6 +102,15 @@ def _default_vault_path() -> Path:
     return Path("~/.cam").expanduser().resolve()
 
 
+def _load_default_tags_json() -> str:
+    if cam_paths is not None and hasattr(cam_paths, "default_tag_vocab_text"):
+        return cam_paths.default_tag_vocab_text()
+    tpl = REPO_ROOT / "templates" / "tags.json"
+    if tpl.is_file():
+        return tpl.read_text(encoding="utf-8")
+    return "{}\n"
+
+
 def _load_template(filename: str, fallback: str) -> str:
     candidate = TEMPLATES_DIR / filename
     if candidate.is_file():
@@ -141,6 +150,11 @@ def init_vault(
     if not gitattr_path.exists():
         gitattr_path.write_text(VAULT_GITATTRIBUTES, encoding="utf-8", newline="\n")
         actions.append(f"wrote {gitattr_path}")
+
+    tags_vocab_path = cam_dir / "tags.json"
+    if not tags_vocab_path.exists():
+        tags_vocab_path.write_text(_load_default_tags_json(), encoding="utf-8", newline="\n")
+        actions.append(f"wrote {tags_vocab_path}")
 
     if git_init:
         if cam_git is not None:

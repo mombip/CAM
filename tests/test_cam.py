@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 import cam_git  # noqa: E402
 import cam_hook  # noqa: E402
 import cam_mcp  # noqa: E402
+import cam_paths  # noqa: E402
 import cam_recall  # noqa: E402
 import cam_ui  # noqa: E402
 import init_cam  # noqa: E402
@@ -135,6 +136,59 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         self.assertEqual(agents_md, template_md)
         self.assertEqual(agents_md, ag_rules_md)
 
+    def test_default_tags_vocab_template_schema_and_fallback_parity(self) -> None:
+        tpl_path = REPO_ROOT / "templates" / "tags.json"
+        self.assertTrue(tpl_path.is_file())
+        vocab = json.loads(tpl_path.read_text(encoding="utf-8"))
+        expected_keys = {
+            "schema_version",
+            "cap",
+            "keywords_key",
+            "exclude_paths",
+            "main_text_ends_at",
+            "type_from",
+            "type_aliases",
+            "families",
+            "entity_families",
+            "tags",
+            "synonyms",
+            "umbrellas",
+            "drop",
+            "family_min_df",
+            "sync_index",
+        }
+        self.assertEqual(set(vocab.keys()), expected_keys)
+        self.assertEqual(vocab["cap"], 4)
+        self.assertIsNone(vocab["keywords_key"])
+        self.assertEqual(vocab["exclude_paths"], ["INDEX.md", "handoff-current.md"])
+        self.assertEqual(vocab["main_text_ends_at"], ["References", "Relevant Links"])
+        self.assertEqual(vocab["type_from"], "prefix")
+        self.assertEqual(vocab["family_min_df"], 3)
+        self.assertTrue(vocab["sync_index"])
+        expected_families = {
+            "tool",
+            "service",
+            "module",
+            "app",
+            "coding",
+            "skill",
+            "pitfall",
+            "method",
+            "idea",
+            "practise",
+            "constraint",
+            "rule",
+            "git",
+        }
+        self.assertEqual(set(vocab["families"].keys()), expected_families)
+        self.assertEqual(
+            set(vocab["entity_families"]),
+            {"tool", "service", "module", "app", "skill", "method"},
+        )
+        self.assertEqual(set(vocab["type_aliases"].keys()), {"arch", "dec", "con", "bug", "dom"})
+        self.assertGreaterEqual(len(vocab["tags"]), 24)
+        self.assertEqual(vocab, cam_paths.DEFAULT_TAG_VOCAB)
+
 
 class TestInitAndValidateVault(unittest.TestCase):
     def test_init_creates_valid_vault(self) -> None:
@@ -144,7 +198,14 @@ class TestInitAndValidateVault(unittest.TestCase):
             self.assertTrue((cam_dir / "INDEX.md").is_file())
             self.assertTrue((cam_dir / "handoff-current.md").is_file())
             self.assertTrue((cam_dir / ".gitignore").is_file())
+            self.assertTrue((cam_dir / "tags.json").is_file())
             self.assertEqual(validate_cam.validate_vault(cam_dir), [])
+
+            # Re-running init_vault (even with force=True) must never overwrite user's tags.json
+            custom = '{"cap": 3, "tags": {"custom-area": "user defined"}}\n'
+            (cam_dir / "tags.json").write_text(custom, encoding="utf-8")
+            init_cam.init_vault(vault, force=True, git_init=False)
+            self.assertEqual((cam_dir / "tags.json").read_text(encoding="utf-8"), custom)
 
     def test_create_note_and_cross_links_validate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
