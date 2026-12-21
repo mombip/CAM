@@ -68,6 +68,8 @@ CAM/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
 │   ├── cam_recall.py                # Zero-dep BM25F + 1-hop wikilink + optional QMD hybrid CLI
+│   ├── cam_tags.py / .sh            # Zero-dep tag hygiene CLI (`audit`, `plan`, `apply`, `suggest`, `gaps`)
+│   ├── vocab-general.json           # Fallback general tag vocabulary (synced with `templates/tags.json`)
 │   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + 6 D3 Graph/Group Views + Reader)
 │   ├── cam_ui_html.py               # Self-contained frontend for CAM Memory Navigator
 │   ├── cam_git.py                   # Automatic vault Git commits & remote backup/sync CLI
@@ -379,7 +381,7 @@ updated: 2026-12-20
 ---
 ```
 
-### Tag Hygiene (`~/.cam/tags.json`)
+### Tag Hygiene (`~/.cam/tags.json` & `scripts/cam_tags.py`)
 `init_cam.py` seeds `~/.cam/tags.json` from `templates/tags.json` only when
 missing (never overwriting a user's vocabulary). By default, notes carry at
 most **4** lowercase kebab-case tags (**max 2 per family**), drawn from bare
@@ -390,6 +392,29 @@ area tags or `<family>-<name>` members (`tool-`, `service-`, `module-`, `app-`,
 and caps tags with non-fatal warnings, `validate_cam.py` emits tag warnings by
 default (`--strict-tags` to fail), and `cam_recall.py` indexes family tags by
 their name part (`tool-git` → `git`) while keeping `--tags` filtering exact.
+
+To clean existing vaults or discover new tag contexts, use the zero-dependency
+`scripts/cam_tags.py` CLI (or `scripts/cam_tags.sh`), which reads
+`<vault>/tags.json` and falls back to `scripts/vocab-general.json`:
+
+```bash
+# 1. Inspect current tag health (counts, echoes, singletons, worst offenders)
+python scripts/cam_tags.py audit ~/.cam
+
+# 2. Generate a deterministic pruning plan (nothing written) & review a sample
+python scripts/cam_tags.py plan ~/.cam -o plan.json
+
+# 3. Apply the reviewed plan (only tags + INDEX.md change; one git commit,
+#    preceded by a checkpoint commit if planned files have uncommitted edits;
+#    undo with: git -C ~/.cam revert <commit>)
+python scripts/cam_tags.py apply ~/.cam plan.json --commit
+
+# Suggest evidence-ranked tags for a draft note (stdin or --file)
+python scripts/cam_tags.py suggest ~/.cam --file draft.md
+
+# Find frequent uncovered terms across notes (propose new tags to the user before adding)
+python scripts/cam_tags.py gaps ~/.cam
+```
 
 ---
 

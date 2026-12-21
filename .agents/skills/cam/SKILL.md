@@ -172,6 +172,21 @@ Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
 - **New tags:** Only add a new tag to `~/.cam/tags.json` when no existing tag
   fits **and** it applies to at least 3 notes across at least 2 projects; give
   it a one-line meaning and propose it to the user before adding.
+- **Tag hygiene CLI (`scripts/cam_tags.py`):** Zero-dependency tool with
+  `audit`, `plan`, `apply`, `suggest`, and `gaps` (uses `<vault>/tags.json`,
+  falling back to `scripts/vocab-general.json`):
+  - *Clean an existing vault:* run `python scripts/cam_tags.py audit ~/.cam`,
+    then `python scripts/cam_tags.py plan ~/.cam -o plan.json`, review a sample
+    of planned changes (editing `new` lists where judgment differs), then run
+    `python scripts/cam_tags.py apply ~/.cam plan.json --commit` (creates a
+    checkpoint commit first for any uncommitted edits in changed files, then
+    one commit for the tag pruning and `INDEX.md` sync; undo with
+    `git -C ~/.cam revert <commit>`).
+  - *Suggest & discover gaps:* run
+    `python scripts/cam_tags.py suggest ~/.cam --file <note.md>` (or stdin)
+    for evidence-ranked tags, and `python scripts/cam_tags.py gaps ~/.cam` to
+    surface frequent uncovered terms — propose new tags (family or bare area +
+    one-line meaning) to the user before adding them to `~/.cam/tags.json`.
 
 ### Curation Rules
 
