@@ -6,12 +6,14 @@ import http.server
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -1027,6 +1029,137 @@ class TestCamUiNavigatorService(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_ui_stop_verifies_health_service_and_pid_before_kill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            init_cam.init_vault(vault, git_init=False)
+
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                sf = cam_ui._service_file()
+                sf.parent.mkdir(parents=True, exist_ok=True)
+
+                # 1. Non-CAM service on /api/health must NOT trigger os.kill
+                class OtherHealthHandler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self) -> None:  # noqa: N802
+                        body = json.dumps({"ok": True, "service": "other-app", "pid": 99999}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                        pass
+
+                other_srv = http.server.HTTPServer(("127.0.0.1", 0), OtherHealthHandler)
+                other_port = other_srv.server_address[1]
+                other_thr = threading.Thread(target=other_srv.serve_forever, daemon=True)
+                other_thr.start()
+                try:
+                    sf.write_text(
+                        json.dumps({"pid": 99999, "host": "127.0.0.1", "port": other_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_not_called()
+                    self.assertFalse(sf.exists())
+                finally:
+                    other_srv.shutdown()
+                    other_srv.server_close()
+
+                # 2. Live cam-ui with mismatched PID must NOT trigger os.kill
+                cam_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cam_ui.make_handler(vault))
+                cam_port = cam_srv.server_address[1]
+                cam_thr = threading.Thread(target=cam_srv.serve_forever, daemon=True)
+                cam_thr.start()
+                try:
+                    wrong_pid = os.getpid() + 12345
+                    sf.write_text(
+                        json.dumps({"pid": wrong_pid, "host": "127.0.0.1", "port": cam_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_not_called()
+                    self.assertFalse(sf.exists())
+
+                    # 3. Live cam-ui with matching PID sends SIGTERM and clears state file
+                    sf.write_text(
+                        json.dumps({"pid": os.getpid(), "host": "127.0.0.1", "port": cam_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+                    self.assertFalse(sf.exists())
+                finally:
+                    cam_srv.shutdown()
+                    cam_srv.server_close()
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
+    def test_ui_parse_cache_reuses_unchanged_notes_and_invalidates_on_edit_or_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            p1 = init_cam.create_note(
+                vault,
+                note_id="arch-cache-one",
+                title="Cache One",
+                tags=["cache"],
+                summary="First note.",
+            )
+            p2 = init_cam.create_note(
+                vault,
+                note_id="con-cache-two",
+                title="Cache Two",
+                tags=["cache"],
+                links=["arch-cache-one"],
+                summary="Second note.",
+            )
+
+            with mock.patch(
+                "cam_ui._parse_single_note_file", wraps=cam_ui._parse_single_note_file
+            ) as spy:
+                notes1, links1 = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertEqual(len(notes1), 2)
+                self.assertEqual(len(links1), 1)
+                self.assertTrue(notes1["arch-cache-one"]["indexed"])
+
+                # Second call without changes hits cache (0 re-parses)
+                notes2, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertEqual(notes2["arch-cache-one"]["in_degree"], 1)
+
+                # Mutating INDEX.md updates `indexed` without re-parsing note files
+                (vault / "INDEX.md").write_text("# Empty Index\n", encoding="utf-8")
+                notes3, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertFalse(notes3["arch-cache-one"]["indexed"])
+
+                # Editing one note re-parses only that file
+                p1.write_text(
+                    p1.read_text(encoding="utf-8") + "\n- Extra updated line to change size.\n",
+                    encoding="utf-8",
+                )
+                notes4, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 3)
+                self.assertGreater(notes4["arch-cache-one"]["lines"], notes1["arch-cache-one"]["lines"])
+
+                # Deleting a note prunes it cleanly
+                p2.unlink()
+                notes5, links5 = cam_ui._parse_note_edges(vault)
+                self.assertEqual(list(notes5.keys()), ["arch-cache-one"])
+                self.assertEqual(links5, [])
 
 
 if __name__ == "__main__":
