@@ -656,6 +656,157 @@ class TestRecallAndQmdHybridFusion(unittest.TestCase):
                 else:
                     os.environ["CAM_QMD_OFFLINE_TTL"] = old_ttl
 
+    def test_aliases_bilingual_weights_sections_and_filter_safe_bounded_one_hop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            # Create 8 notes sharing a ubiquitous broad tag ("common-tag") to verify IDF/tag dampening
+            init_cam.create_note(
+                vault,
+                note_id="arch-oauth-flow",
+                title="OAuth Session Flow",
+                project="api",
+                aliases=["uwierzytelnianie", "sso login"],
+                tags=["common-tag", "security"],
+                body_text=(
+                    "# OAuth Session Flow\n\n"
+                    "## Details\n"
+                    "- PKCE handshake stores encrypted cookies.\n\n"
+                    "## Links\n"
+                    "- Mentions [[bug-cache-stampede]] only in Links section.\n\n"
+                    "## History\n"
+                    "- Old legacy kerberos note text should not score.\n"
+                ),
+                summary="OAuth PKCE session handling.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="bug-cache-stampede",
+                title="Cache Stampede Fix",
+                project="api",
+                aliases=["błąd pamięci podręcznej"],
+                tags=["common-tag", "redis"],
+                links=["arch-oauth-flow"],
+                body_text="# Cache Stampede Fix\n\n## Details\n- Singleflight coalescing prevents thundering herd.\n",
+                summary="Uses singleflight lock for hot keys.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="dec-queue-engine",
+                title="Queue Engine Choice",
+                project="worker",
+                tags=["common-tag", "queues"],
+                links=["bug-cache-stampede"],
+                body_text="# Queue Engine Choice\n\n## Details\n- Selected Redis Streams for consumer groups.\n",
+                summary="Selected Redis Streams over RabbitMQ.",
+            )
+            for idx in range(5):
+                extra = " mentioning singleflight" if idx < 2 else ""
+                init_cam.create_note(
+                    vault,
+                    note_id=f"con-broad-{idx}",
+                    title=f"Broad Note {idx}",
+                    project="global",
+                    tags=["common-tag", "security"],
+                    body_text=f"# Broad Note {idx}\n\n## Details\n- Generic rule {idx}{extra}.\n",
+                    summary=f"Generic note {idx}.",
+                )
+
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+            # 1. Bilingual Polish alias with diacritics finds the exact note at rank 1
+            pl_hits = cam_recall.recall(vault, query="uwierzytelnianie", limit=6, use_qmd=False)
+            self.assertEqual(pl_hits[0][0].note_id, "arch-oauth-flow")
+            pl_bug = cam_recall.recall(vault, query="błąd pamięci", limit=6, use_qmd=False)
+            self.assertEqual(pl_bug[0][0].note_id, "bug-cache-stampede")
+
+            # 2. ## Details IS scored; ## Links and ## History are NOT scored
+            details_hits = cam_recall.recall(vault, query="PKCE handshake", limit=6, use_qmd=False)
+            self.assertEqual(details_hits[0][0].note_id, "arch-oauth-flow")
+            history_hits = cam_recall.recall(vault, query="kerberos", limit=6, use_qmd=False)
+            self.assertEqual(history_hits, [])
+            links_only_hits = cam_recall.recall(vault, query="stampede", limit=6, use_qmd=False)
+            self.assertEqual(links_only_hits[0][0].note_id, "bug-cache-stampede")
+
+            # 3. Title/body match beats ubiquitous tag-only matches
+            spec_hits = cam_recall.recall(
+                vault, query="common-tag thundering herd", limit=6, use_qmd=False
+            )
+            self.assertEqual(spec_hits[0][0].note_id, "bug-cache-stampede")
+
+            # 4. 1-hop expansion MUST respect --prefix filter (no cross-prefix leak)
+            pref_hits = cam_recall.recall(
+                vault, query="Redis Streams", prefix="dec", limit=6, use_qmd=False
+            )
+            self.assertEqual([d.note_id for d, _ in pref_hits], ["dec-queue-engine"])
+
+            # 5. Bounded 1-hop: 3 primary hits (< limit=6) must NOT pad slots 4..6 with 1-hop neighbors
+            multi_hits = cam_recall.recall(vault, query="singleflight", limit=6, use_qmd=False)
+            multi_ids = [d.note_id for d, _ in multi_hits]
+            self.assertEqual(len(multi_ids), 3)
+            self.assertIn("bug-cache-stampede", multi_ids)
+            self.assertNotIn("arch-oauth-flow", multi_ids)
+            self.assertNotIn("dec-queue-engine", multi_ids)
+
+    def test_recall_eval_benchmark_cli_and_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            notes_spec = [
+                ("arch-event-bus", "Event Bus Topology", "core", ["broker", "pubsub"], ["messaging"], "Async fanout broker."),
+                ("dec-sqlite-wal", "SQLite WAL Mode", "storage", ["write ahead log"], ["sqlite", "db"], "Enables WAL for concurrent readers."),
+                ("con-error-codes", "Typed Error Codes", "global", ["kody błędów"], ["errors"], "Return structured error enums."),
+                ("bug-utf8-bom", "UTF-8 BOM Parser Crash", "cli", ["bom bug"], ["encoding"], "Strip UTF-8 BOM before JSON parse."),
+                ("dom-invoice-tax", "VAT Tax Rounding", "billing", ["zaokrąglanie vat"], ["tax"], "Round VAT half-up per line item."),
+                ("con-ci-lint", "CI Lint Standard", "global", [], ["ci"], "Run ruff and unittest on every PR."),
+            ]
+            for nid, title, proj, aliases, tags, summ in notes_spec:
+                init_cam.create_note(
+                    vault,
+                    note_id=nid,
+                    title=title,
+                    project=proj,
+                    aliases=aliases,
+                    tags=tags,
+                    summary=summ,
+                )
+
+            cases = [
+                {"query": "pubsub broker", "expected": "arch-event-bus"},
+                {"query": "write ahead log concurrent readers", "expected": ["dec-sqlite-wal"]},
+                {"query": "kody błędów", "expected": "con-error-codes"},
+                {"query": "UTF-8 BOM JSON parse", "expected": "bug-utf8-bom"},
+                {"query": "zaokrąglanie vat", "expected": "dom-invoice-tax", "project": "billing"},
+                {"query": "unittest ruff PR", "expected": "con-ci-lint"},
+            ]
+            report = cam_recall.evaluate_recall(vault, cases, use_qmd=False)
+            self.assertEqual(report["total"], 6)
+            self.assertEqual(report["hit_at_1"], 6)
+            self.assertEqual(report["hit_at_3"], 6)
+            self.assertEqual(report["misses"], [])
+
+            eval_json = Path(tmp) / "eval.json"
+            eval_json.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "cam_recall.py"),
+                    "--vault",
+                    str(vault),
+                    "--no-qmd",
+                    "--eval",
+                    str(eval_json),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            self.assertIn("hit@1=6/6 (100.0%)", proc.stdout)
+            self.assertIn("hit@3=6/6 (100.0%)", proc.stdout)
+
 
 class TestCamMcpServer(unittest.TestCase):
     def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:

@@ -136,6 +136,11 @@ TOOLS: list[dict[str, Any]] = [
                     "items": {"type": "string"},
                     "description": "Topic tags for YAML frontmatter and INDEX.md.",
                 },
+                "aliases": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional synonyms, acronyms, or alternate-language terms for BM25F recall and Obsidian.",
+                },
                 "links": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -291,6 +296,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 note_id=note_id,
                 title=str(args["title"]) if args.get("title") else None,
                 tags=[str(x) for x in (args.get("tags") or [])],
+                aliases=[str(x) for x in (args.get("aliases") or [])],
                 links=[str(x) for x in (args.get("links") or [])],
                 source_files=[str(x) for x in (args.get("source_files") or [])],
                 project=str(args.get("project") or "global"),

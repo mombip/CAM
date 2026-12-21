@@ -1089,7 +1089,7 @@ async function runSearch(q) {
   const low = q.toLowerCase();
   (state.vault?.nodes || []).forEach(n => {
     if (!map.has(n.id)) {
-      const hay = `${n.id} ${n.title} ${(n.tags || []).join(" ")} ${n.summary}`.toLowerCase();
+      const hay = `${n.id} ${n.title} ${(n.aliases || []).join(" ")} ${(n.tags || []).join(" ")} ${n.summary}`.toLowerCase();
       if (hay.includes(low)) map.set(n.id, "substring");
     }
   });
@@ -3688,6 +3688,12 @@ function renderCurrentNote() {
         `<span>${active ? '✓ ' : ''}#${escHtml(t)}</span></button>`;
     }).join("");
     propRows.push(`<div class="props-row"><span class="props-row-lbl" title="Click any tag to filter notes">Tags:</span>${tagBtns}</div>`);
+  }
+  if (n.aliases && n.aliases.length) {
+    const aliasChips = n.aliases.map(al =>
+      `<span class="src-chip" title="Note alias for search &amp; Obsidian">${escHtml(al)}</span>`
+    ).join("");
+    propRows.push(`<div class="props-row"><span class="props-row-lbl" title="Aliases / synonyms">Alias:</span>${aliasChips}</div>`);
   }
   if (n.source_files && n.source_files.length) {
     const srcChips = n.source_files.map(sf =>

@@ -172,11 +172,25 @@ def init_vault(
     return cam_dir, actions
 
 
+def _clean_aliases(aliases: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in aliases or []:
+        val = str(raw).strip().strip("'\"").replace("[", "").replace("]", "").replace(",", " ").strip()
+        val = re.sub(r"\s+", " ", val)
+        key = val.lower()
+        if val and key not in seen:
+            seen.add(key)
+            out.append(val)
+    return out
+
+
 def create_note(
     vault_path: Path | None,
     note_id: str,
     title: str | None = None,
     tags: list[str] | None = None,
+    aliases: list[str] | None = None,
     links: list[str] | None = None,
     source_files: list[str] | None = None,
     project: str = "global",
@@ -201,6 +215,7 @@ def create_note(
 
     today = dt.date.today().isoformat()
     clean_tags = [t.strip() for t in (tags or []) if t.strip()]
+    clean_aliases = _clean_aliases(aliases)
     clean_links = [l.strip() for l in (links or []) if l.strip()]
     clean_sources = [s.strip() for s in (source_files or []) if s.strip()]
     clean_project = (project or "global").strip() or "global"
@@ -222,17 +237,23 @@ def create_note(
             "- Add concise, high-signal facts here (keep total file strictly < 80 lines).\n"
         )
 
-    note_content = (
-        "---\n"
-        f"id: {note_id}\n"
-        f"project: {clean_project}\n"
-        f"tags: [{', '.join(clean_tags)}]\n"
-        f"links: [{', '.join(clean_links)}]\n"
-        f"source_files: [{', '.join(clean_sources)}]\n"
-        f"updated: {today}\n"
-        "---\n\n"
-        f"{rendered_body}"
+    fm_lines = [
+        "---",
+        f"id: {note_id}",
+        f"project: {clean_project}",
+    ]
+    if clean_aliases:
+        fm_lines.append(f"aliases: [{', '.join(clean_aliases)}]")
+    fm_lines.extend(
+        [
+            f"tags: [{', '.join(clean_tags)}]",
+            f"links: [{', '.join(clean_links)}]",
+            f"source_files: [{', '.join(clean_sources)}]",
+            f"updated: {today}",
+            "---",
+        ]
     )
+    note_content = "\n".join(fm_lines) + f"\n\n{rendered_body}"
 
     line_count = len(note_content.splitlines())
     if line_count >= 80:
@@ -336,6 +357,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Project scope tag for --new-note (default: global).",
     )
     parser.add_argument("--tags", default="", help="Comma-separated tags for --new-note.")
+    parser.add_argument(
+        "--aliases",
+        default="",
+        help="Comma-separated synonyms or alternate-language terms for --new-note.",
+    )
     parser.add_argument("--links", default="", help="Comma-separated related note IDs for --new-note.")
     parser.add_argument(
         "--source-files", default="", help="Comma-separated source file paths for --new-note."
@@ -367,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
                 note_id=args.new_note,
                 title=args.title,
                 tags=[t for t in args.tags.split(",") if t.strip()],
+                aliases=[a for a in args.aliases.split(",") if a.strip()],
                 links=[l for l in args.links.split(",") if l.strip()],
                 source_files=[s for s in args.source_files.split(",") if s.strip()],
                 project=args.project,

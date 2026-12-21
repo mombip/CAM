@@ -115,6 +115,7 @@ def _parse_single_note_file(path: Path) -> dict[str, Any]:
     prefix = note_id.split("-", 1)[0] if "-" in note_id else "note"
     project = str(meta.get("project") or "global").strip() or "global"
     tags = tuple(t.lower() for t in cam_recall._as_list(meta.get("tags")))
+    aliases = tuple(cam_recall._as_list(meta.get("aliases")))
     sources = tuple(cam_recall._as_list(meta.get("source_files")))
     updated = str(meta.get("updated") or "")
     title, summary = cam_recall._extract_title_and_summary(body, note_id)
@@ -140,6 +141,7 @@ def _parse_single_note_file(path: Path) -> dict[str, Any]:
         "prefix": prefix,
         "project": project,
         "tags": tags,
+        "aliases": aliases,
         "source_files": sources,
         "updated": updated,
         "lines": len(raw.splitlines()),
@@ -200,6 +202,7 @@ def _parse_note_edges(vault: Path) -> tuple[dict[str, dict[str, Any]], list[dict
             "prefix": entry["prefix"],
             "project": entry["project"],
             "tags": list(entry["tags"]),
+            "aliases": list(entry["aliases"]),
             "source_files": list(entry["source_files"]),
             "updated": entry["updated"],
             "lines": entry["lines"],
@@ -333,6 +336,7 @@ def build_note_payload(vault: Path, raw_id: str) -> dict[str, Any]:
             "prefix": "core",
             "project": "vault",
             "tags": [],
+            "aliases": [],
             "source_files": [],
             "updated": "",
             "lines": len(raw.splitlines()),
@@ -390,6 +394,7 @@ def build_note_payload(vault: Path, raw_id: str) -> dict[str, Any]:
         "prefix": info.get("prefix") or note_id.split("-", 1)[0],
         "project": info.get("project") or str(meta.get("project") or "global"),
         "tags": info.get("tags") or cam_recall._as_list(meta.get("tags")),
+        "aliases": info.get("aliases") or cam_recall._as_list(meta.get("aliases")),
         "source_files": info.get("source_files") or cam_recall._as_list(meta.get("source_files")),
         "updated": info.get("updated") or str(meta.get("updated") or ""),
         "lines": len(raw.splitlines()),
