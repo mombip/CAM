@@ -2688,8 +2688,13 @@ function buildEdgeBundling(svgEl, width, height, baseNodes, baseLinks) {
       refreshBundleHighlight();
     });
 
+  const leafCount = Math.max(1, root.leaves().length);
+  const arcSlotPx = (2 * Math.PI * (radius + 18)) / leafCount;
+  const bundleFontPx = Math.max(6.8, Math.min(11, arcSlotPx * 0.82));
+  const bundleDotR = Math.max(2.0, Math.min(4.2, arcSlotPx * 0.30));
+
   leafSel.append("circle")
-    .attr("r", 4.2)
+    .attr("r", bundleDotR)
     .attr("cx", -4)
     .attr("fill", d => PREFIX_COLORS[d.data.note.prefix] || "#8b949e");
 
@@ -2699,7 +2704,7 @@ function buildEdgeBundling(svgEl, width, height, baseNodes, baseLinks) {
     .attr("text-anchor", d => d.x < Math.PI ? "start" : "end")
     .attr("transform", d => d.x >= Math.PI ? "rotate(180)" : null)
     .style("font-family", "var(--font-mono)")
-    .style("font-size", "11px")
+    .style("font-size", `${bundleFontPx.toFixed(1)}px`)
     .text(d => d.data.name);
 
   function refreshBundleHighlight() {
@@ -2981,20 +2986,49 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
 
   const padTop = 94, padBottom = 52;
   const availH = Math.max(240, height - padTop - padBottom);
-  const colX = [Math.max(128, width * 0.21), width * 0.5, Math.min(width - 128, width * 0.79)];
+  const ALLUVIAL_MAX_NOTES = 60;
+
+  // Cap middle Notes column at the 60 most-connected notes (always keeping selected note)
+  const totalFlowCount = baseNodes.length;
+  let cappedNodes = baseNodes.slice();
+  if (cappedNodes.length > ALLUVIAL_MAX_NOTES) {
+    const connRank = n => ((n.in_degree || 0) + (n.out_degree || 0)) * 2 + ((n.tags && n.tags.length) || 0);
+    const ranked = cappedNodes.slice().sort((a, b) => connRank(b) - connRank(a) || a.id.localeCompare(b.id));
+    const picked = ranked.slice(0, ALLUVIAL_MAX_NOTES);
+    if (state.selectedId && !picked.some(n => n.id === state.selectedId)) {
+      const selNode = cappedNodes.find(n => n.id === state.selectedId);
+      if (selNode) picked[picked.length - 1] = selNode;
+    }
+    cappedNodes = picked;
+  }
 
   // 1. Projects column
-  const projCounts = d3.rollup(baseNodes, v => v.length, n => n.project || "global");
+  const projCounts = d3.rollup(cappedNodes, v => v.length, n => n.project || "global");
   const projects = Array.from(projCounts.entries())
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([name, count]) => ({ id: name, count }));
 
   // 2. Notes column (ordered by project then category)
-  const notes = baseNodes.slice().sort((a, b) =>
+  const notes = cappedNodes.slice().sort((a, b) =>
     (a.project || "").localeCompare(b.project || "") ||
     (a.prefix || "").localeCompare(b.prefix || "") ||
     a.id.localeCompare(b.id)
   );
+
+  // Dynamic column spacing so long project/tag names don't clip off-canvas
+  const maxProjLen = d3.max(projects, p => `${p.id} (${p.count})`.length) || 12;
+  const leftX = Math.min(Math.max(145, width * 0.25), Math.max(138, maxProjLen * 7.0 + 28));
+  const rightMargin = Math.min(Math.max(145, width * 0.23), 195);
+  const colX = [leftX, width * 0.5, width - rightMargin];
+  const maxProjLabelChars = Math.max(10, Math.floor((colX[0] - 24) / 6.8));
+  const maxTagLabelChars = Math.max(10, Math.floor((width - colX[2] - 24) / 6.8));
+
+  function truncWithCount(label, count, maxChars) {
+    const suffix = ` (${count})`;
+    const budget = Math.max(6, maxChars - suffix.length);
+    const head = label.length > budget ? label.slice(0, budget - 1) + "…" : label;
+    return `${head}${suffix}`;
+  }
 
   // 3. Top Tags column (pin any selected filter tags at top so they never slice out)
   const tagMap = new Map();
@@ -3039,14 +3073,19 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
   }
 
   const projLayout = layoutColumn(projects, d => d.count, 22, 10);
-  const noteLayout = layoutColumn(notes, () => 1, Math.max(13, Math.min(24, availH / Math.max(1, notes.length) - 5)), 5);
+  const noteGap = notes.length > 32 ? 2.5 : 5;
+  const noteBarH = Math.max(
+    9,
+    Math.min(24, (availH - noteGap * Math.max(0, notes.length - 1)) / Math.max(1, notes.length))
+  );
+  const noteLayout = layoutColumn(notes, () => 1, noteBarH, noteGap);
   const tagLayout  = layoutColumn(tags, d => d.count, 16, 6);
 
-  // Center each column vertically
+  // Center each column vertically without pushing top bars above padTop over column headers
   [projLayout, noteLayout, tagLayout].forEach(col => {
     if (!col.length) return;
     const span = (col[col.length - 1].y + col[col.length - 1].h) - col[0].y;
-    const shift = (availH - span) / 2;
+    const shift = Math.max(0, (availH - span) / 2);
     col.forEach(item => { item.y += shift; item.cy += shift; });
   });
 
@@ -3094,9 +3133,12 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
   }
 
   // Column titles
+  const notesHeader = totalFlowCount > notes.length
+    ? `NOTES (TOP ${notes.length}/${totalFlowCount})`
+    : "NOTES";
   const headers = [
     { x: colX[0], text: "PROJECTS" },
-    { x: colX[1], text: "NOTES" },
+    { x: colX[1], text: notesHeader },
     { x: colX[2], text: "#TAGS" }
   ];
   rootG.append("g")
@@ -3168,7 +3210,8 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     .attr("x", -14).attr("y", d => d.h / 2).attr("dy", "0.35em")
     .attr("text-anchor", "end")
     .attr("fill", "#e6edf3").style("font-family", "var(--font-mono)").style("font-size", "11.5px")
-    .text(d => `${d.id} (${d.count})`);
+    .text(d => truncWithCount(d.id, d.count, maxProjLabelChars));
+  projG.append("title").text(d => `${d.id} (${d.count} notes — click to filter)`);
 
   // Render Center Note Pills
   const noteG = rootG.append("g")
@@ -3191,11 +3234,12 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     .attr("fill", d => d.id === state.selectedId ? "#1f2d42" : "#1c1f26")
     .attr("stroke", d => d.id === state.selectedId ? "#ffffff" : nodeColor(d))
     .attr("stroke-width", d => d.id === state.selectedId ? 2 : 1.2);
+  const noteFontPx = Math.max(8.2, Math.min(10.3, noteBarH - 2.2));
   noteG.append("text")
     .attr("x", 0).attr("y", d => d.h / 2).attr("dy", "0.35em")
     .attr("text-anchor", "middle")
     .attr("fill", "#e6edf3")
-    .style("font-family", "var(--font-mono)").style("font-size", "10.3px")
+    .style("font-family", "var(--font-mono)").style("font-size", `${noteFontPx.toFixed(1)}px`)
     .text(d => d.id.length > 20 ? d.id.slice(0, 19) + "…" : d.id);
 
   // Render Right #Tags
@@ -3221,7 +3265,8 @@ function buildAlluvialTagFlow(svgEl, width, height, baseNodes) {
     .style("font-family", "var(--font-mono)")
     .style("font-size", "11px")
     .style("font-weight", d => isTagSelected(d.id) ? "700" : "400")
-    .text(d => `${isTagSelected(d.id) ? "✓ " : ""}#${d.id} (${d.count})`);
+    .text(d => truncWithCount(`${isTagSelected(d.id) ? "✓ " : ""}#${d.id}`, d.count, maxTagLabelChars));
+  tagG.append("title").text(d => `#${d.id} (${d.count} notes — click to filter)`);
 
   updateFlowHighlight();
 }
@@ -3265,6 +3310,26 @@ function buildAdjacencyMatrix(svgEl, width, height, baseNodes, baseLinks) {
   const linkLookup = new Map();
   baseLinks.forEach(l => linkLookup.set(`${l.source}->${l.target}`, l.kind));
 
+  // Suppress overly broad tags (>30% of notes when n >= 10) and weight cell tint by IDF
+  const MATRIX_MAX_TAG_FREQ = 0.30;
+  const tagDf = new Map();
+  ordered.forEach(node => {
+    const seen = new Set();
+    (node.tags || []).forEach(t => {
+      const nk = normTag(t);
+      if (!nk || seen.has(nk)) return;
+      seen.add(nk);
+      tagDf.set(nk, (tagDf.get(nk) || 0) + 1);
+    });
+  });
+  const broadTags = new Set();
+  if (n >= 10) {
+    for (const [nk, df] of tagDf.entries()) {
+      if (df / n > MATRIX_MAX_TAG_FREQ) broadTags.add(nk);
+    }
+  }
+  const logDenom = Math.log(n + 1) || 1;
+
   const cells = [];
   for (let r = 0; r < n; r++) {
     const nr = ordered[r];
@@ -3272,10 +3337,25 @@ function buildAdjacencyMatrix(svgEl, width, height, baseNodes, baseLinks) {
     for (let c = 0; c < n; c++) {
       const nc = ordered[c];
       const direct = linkLookup.get(`${nr.id}->${nc.id}`) || null;
-      const shared = (r === c)
+      const sharedKeys = (r === c)
         ? []
-        : Array.from(new Set((nc.tags || []).map(normTag).filter(k => rTags.has(k)))).map(displayTag);
-      cells.push({ r, c, nr, nc, direct, shared });
+        : Array.from(new Set((nc.tags || []).map(normTag).filter(k => rTags.has(k))));
+      const sigKeys = sharedKeys.filter(k => !broadTags.has(k));
+      let sharedIdf = 0;
+      sigKeys.forEach(k => {
+        const df = tagDf.get(k) || 1;
+        sharedIdf += Math.log((n + 1) / (df + 1)) / logDenom;
+      });
+      cells.push({
+        r,
+        c,
+        nr,
+        nc,
+        direct,
+        shared: sharedKeys.map(displayTag),
+        sigShared: sigKeys.map(displayTag),
+        sharedIdf
+      });
     }
   }
 
@@ -3302,13 +3382,13 @@ function buildAdjacencyMatrix(svgEl, width, height, baseNodes, baseLinks) {
       if (d.direct) {
         return d.direct === "both" ? "#79c0ff" : (d.direct === "frontmatter" ? "#a371f7" : "#58a6ff");
       }
-      if (state.matrixShowTags && d.shared.length) return "#e3b341";
+      if (state.matrixShowTags && d.sigShared.length) return "#e3b341";
       return "#181a1f";
     })
     .attr("fill-opacity", d => {
       if (d.r === d.c) return 0.35;
       if (d.direct) return 0.92;
-      if (state.matrixShowTags && d.shared.length) return Math.min(0.55, 0.16 + d.shared.length * 0.13);
+      if (state.matrixShowTags && d.sigShared.length) return Math.min(0.62, 0.16 + d.sharedIdf * 0.24);
       return 0.9;
     })
     .attr("stroke", d => (d.nr.id === state.selectedId || d.nc.id === state.selectedId) ? "#30363d" : "#22252d")
