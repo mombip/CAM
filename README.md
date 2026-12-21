@@ -224,7 +224,8 @@ Once QMD is listening on port `8181`, `cam_search` and `scripts/cam_recall.py`
 automatically blend QMD semantic vector matches with local BM25F + 1-hop
 wikilink graph results — and `cam_save` automatically triggers `qmd update` in
 the background after writing a note. If QMD is stopped or not installed, CAM
-continues working seamlessly on local BM25F with zero errors.
+fails fast (150 ms connect cap + 60 s per-URL negative cache, configurable via
+`CAM_QMD_OFFLINE_TTL`) and continues seamlessly on local BM25F with zero errors.
 
 Pass `--with-qmd-mcp` to `install_cam.py` if you also want standalone `qmd` MCP
 tools (`qmd_search`, `qmd_vector_search`, `qmd_get`) exposed directly alongside
@@ -237,10 +238,14 @@ tools (`qmd_search`, `qmd_vector_search`, `qmd_get`) exposed directly alongside
 python scripts/cam_recall.py "authentication token rotation"
 python scripts/cam_recall.py --tags conventions --prefix con
 
+# Measure hit@1 / hit@3 on a JSON set of {query, expected} benchmark cases
+python scripts/cam_recall.py --no-qmd --eval queries.json
+
 # Scaffold a new atomic note in ~/.cam/
 python scripts/init_cam.py --new-note con-error-handling \
   --project global \
   --title "Error Handling Standard" \
+  --aliases "typed errors,error enum" \
   --tags "conventions,errors" \
   --summary "Always return typed domain errors at module boundaries."
 
@@ -314,10 +319,11 @@ Your global `~/.cam/` vault is initialized as its own self-contained Git
 repository (`main` branch, LF-normalized `.gitattributes`, and `.gitignore`
 excluding `.obsidian/workspace*.json` and `.qmd/`):
 
-- **Automatic Local Git Commits:** Every `cam_save` and `cam_handoff` call
-  automatically creates a clean local commit (`cam: save <note-id> (<project>)`
-  or `cam: update handoff-current`) so you get full version history, `git log`,
-  and `git revert` across all agents. *(Set `CAM_GIT_AUTOCOMMIT=0` to disable.)*
+- **Automatic Path-Scoped Local Git Commits:** Every `cam_save` and `cam_handoff`
+  call takes a cross-platform vault lock (serializing concurrent agents) and
+  creates a path-scoped local commit (`cam: save <note-id> (<project>)` or
+  `cam: update handoff-current`) covering only the written file(s) so manual
+  Obsidian edits are never swept in. *(Set `CAM_GIT_AUTOCOMMIT=0` to disable.)*
 - **Optional Private GitHub Backup & Multi-Machine Sync (`scripts/cam_git.py`):**
   Connect `~/.cam/` to a private Git repository to back up or sync memories
   across machines (including manual edits made in Obsidian):
@@ -365,6 +371,7 @@ Standardized sections: `## Active Goal`, `## Recent Changes`,
 ---
 id: dec-storage-engine
 project: global
+aliases: [embedded db, sqlite storage]  # optional: synonyms / second-language terms
 tags: [decision, storage]
 links: [arch-core-pipeline]
 source_files: [src/storage/engine.ts]
@@ -394,8 +401,12 @@ Code and Google Antigravity — **without ever attaching `PreToolUse` to
      turn, exits immediately with **0 extra LLM calls**.
    - **Unsaved Code Edits:** Consumes the dirty marker (preventing loops, in
      addition to honoring `stop_hook_active` / `continuationActive`) and prompts
-     the agent once to save any durable architectural/convention/bug insight to
-     `~/.cam/` via `cam_save` / `cam_handoff`.
+     the agent once to save only reusable facts, decisions (with trade-offs), or
+     pitfalls (with root cause) via `cam_save` / `cam_handoff` — with a default
+     10-minute per-session cooldown (`CAM_STOP_COOLDOWN_SEC`), optional initial
+     thresholds (`CAM_STOP_MIN_FILES`, `CAM_STOP_MIN_MINUTES`; set
+     `CAM_STOP_MIN_FILES=0` to disable), and local save counters in
+     `~/.local/state/cam/hook_stats.json`.
 4. **Fail-Safe:** Logs unexpected errors to `~/.local/state/cam/hook-errors.log`
    and always exits `0`. (Optional strict `PreToolUse` bulk-dump blocking remains
    available via `--with-pretool-guard`.)

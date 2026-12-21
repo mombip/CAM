@@ -17,8 +17,9 @@ Antigravity** (`agy`), **Codex**, and other MCP/skill-compatible agents:
 3. **Write & Curate:** Record durable cross-project or project findings with
    `cam_save` as atomic `<80`-line notes (`~/.cam/<prefix>-<slug>.md` with
    `arch-`, `dec-`, `con-`, `bug-`, `dom-`, YAML frontmatter including optional
-   `project: global|<repo>`, and inline `[[note-id]]` links). Keep `INDEX.md`
-   under 100 lines; `cam_save` refreshes `qmd update` automatically if installed.
+   `project: global|<repo>` and `aliases:`, lowercase kebab-case `tags:`, and
+   verified `[[note-id]]` links). Keep `INDEX.md` under 100 lines; `cam_save`
+   refreshes `qmd update` automatically if installed.
 4. **Session End / Agent Switch:** Call `cam_handoff` to update
    `~/.cam/handoff-current.md` (<60 lines) with `Active Goal`,
    `Recent Changes`, `Verification Status`, `Next Concrete Step`, and

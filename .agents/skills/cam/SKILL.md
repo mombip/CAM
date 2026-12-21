@@ -120,7 +120,8 @@ Every topic note lives at `~/.cam/<prefix>-<slug>.md` (lowercase kebab-case):
 ---
 id: <prefix>-<slug>
 project: global
-tags: [tag1, tag2]
+aliases: [optional-synonym, alternate-language-term]
+tags: [tag-one, tag-two]
 links: [related-note-id]
 source_files: [optional/path/to/file]
 updated: YYYY-MM-DD
@@ -137,11 +138,16 @@ updated: YYYY-MM-DD
 
 Set `project: global` for reusable cross-project standards/lessons, or
 `project: <repo-name>` for repo-specific facts (still searchable from any
-project!).
+project!). `aliases:` is optional and boosts zero-dependency BM25F recall for
+synonyms, acronyms, and non-English query terms (omitted when empty). Keep
+`tags:` lowercase kebab-case (`cam_save` normalizes them automatically) and put
+import/origin metadata in an optional `source:` key rather than in `tags:`.
 
 ### Curation Rules
 
 1. **Use `cam_save` MCP tool** (preferred): validates the `<80`-line limit,
+   normalizes `tags:` and `links:`, drops non-existent frontmatter link targets
+   (always verify target IDs in `INDEX.md` or via `cam_search` before linking),
    updates `~/.cam/INDEX.md` automatically, and triggers `qmd update` if QMD is
    installed.
 2. **Stay Atomic (< 80 lines):** If a note grows past ~70 lines, split it into
