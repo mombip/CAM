@@ -257,6 +257,117 @@ class TestInitAndValidateVault(unittest.TestCase):
             self.assertEqual(cam_git.cmd_remote(vault, "https://example.invalid/cam-vault.git"), 0)
             self.assertEqual(cam_git.has_origin(vault), "https://example.invalid/cam-vault.git")
 
+    def test_git_autocommit_scoped_paths_do_not_sweep_manual_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                init_cam.init_vault(vault, git_init=True)
+                # Manual unstaged file + manually pre-staged file (e.g. edited in Obsidian)
+                (vault / "manual-unstaged.md").write_text("# Unstaged\n", encoding="utf-8")
+                (vault / "manual-staged.md").write_text("# Pre-staged\n", encoding="utf-8")
+                subprocess.run(
+                    ["git", "-C", str(vault), "add", "manual-staged.md"],
+                    check=True,
+                    capture_output=True,
+                )
+
+                saved = init_cam.create_note(
+                    vault,
+                    note_id="con-scoped-commit",
+                    title="Scoped Commit",
+                    project="global",
+                    tags=["git"],
+                    summary="Commits only the saved note and INDEX.md.",
+                )
+
+                committed_files = set(
+                    subprocess.run(
+                        ["git", "-C", str(vault), "show", "--name-only", "--pretty=format:", "HEAD"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.splitlines()
+                ) - {""}
+                self.assertEqual(committed_files, {"con-scoped-commit.md", "INDEX.md"})
+
+                status = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("A  manual-staged.md", status)
+                self.assertIn("?? manual-unstaged.md", status)
+
+                # Unchanged target path returns clean even when unrelated files are dirty
+                ok, reason = cam_git.auto_commit(vault, "noop", paths=[saved])
+                self.assertFalse(ok)
+                self.assertEqual(reason, "clean")
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
+    def test_vault_lock_serializes_concurrent_saves_and_git_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                init_cam.init_vault(vault, git_init=True)
+                errors: list[Exception] = []
+
+                def _worker(idx: int) -> None:
+                    try:
+                        init_cam.create_note(
+                            vault,
+                            note_id=f"con-parallel-{idx}",
+                            title=f"Parallel Note {idx}",
+                            project="global",
+                            tags=["concurrency"],
+                            summary=f"Concurrent save #{idx}.",
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(exc)
+
+                threads = [threading.Thread(target=_worker, args=(i,)) for i in range(6)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=20)
+
+                self.assertEqual(errors, [])
+                self.assertEqual(validate_cam.validate_vault(vault), [])
+                # No lock files ever created inside the vault itself
+                self.assertEqual(list(vault.glob("*.lock")), [])
+
+                log = subprocess.run(
+                    ["git", "-C", str(vault), "log", "--oneline"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                for i in range(6):
+                    self.assertIn(f"cam: save con-parallel-{i} (global)", log)
+
+                dirty = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                self.assertEqual(dirty, "")
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
     def test_obsidian_wikilink_aliases_headings_and_property_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"

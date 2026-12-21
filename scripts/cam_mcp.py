@@ -331,8 +331,9 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 is_error=True,
             )
         dest = vault / "handoff-current.md"
-        dest.write_text(content, encoding="utf-8", newline="\n")
-        cam_git.auto_commit(vault, "cam: update handoff-current", paths=[dest])
+        with cam_git.vault_lock(vault):
+            dest.write_text(content, encoding="utf-8", newline="\n")
+            cam_git.auto_commit(vault, "cam: update handoff-current", paths=[dest])
         record_memory_write()
         return _tool_result(f"updated {dest}")
 

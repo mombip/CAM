@@ -10,6 +10,7 @@ inside `~/.cam/` for full version history across projects.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import re
@@ -87,6 +88,12 @@ VAULT_GITIGNORE = """.obsidian/workspace*.json
 Thumbs.db
 """
 VAULT_GITATTRIBUTES = "* text=auto\n*.md text eol=lf\n"
+
+
+def _vault_lock(cam_dir: Path):
+    if cam_git is not None and hasattr(cam_git, "vault_lock"):
+        return cam_git.vault_lock(cam_dir)
+    return contextlib.nullcontext()
 
 
 def _default_vault_path() -> Path:
@@ -233,14 +240,15 @@ def create_note(
             f"Note '{note_id}' has {line_count} lines (must be strictly < 80 lines; split into two linked notes)."
         )
 
-    note_path.write_text(note_content, encoding="utf-8", newline="\n")
-    _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
-    if cam_git is not None:
-        cam_git.auto_commit(
-            cam_dir,
-            f"cam: save {note_id} ({clean_project})",
-            paths=[note_path, cam_dir / "INDEX.md"],
-        )
+    with _vault_lock(cam_dir):
+        note_path.write_text(note_content, encoding="utf-8", newline="\n")
+        _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
+        if cam_git is not None:
+            cam_git.auto_commit(
+                cam_dir,
+                f"cam: save {note_id} ({clean_project})",
+                paths=[note_path, cam_dir / "INDEX.md"],
+            )
     return note_path
 
 
