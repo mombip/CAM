@@ -186,9 +186,27 @@ def _strip_non_scored_sections(body: str) -> str:
     return "\n".join(out)
 
 
+def _tag_search_text(tags: list[str], families: set[str]) -> str:
+    """Index family tags by name part only (`tool-git` -> `git`) so family prefixes don't flood search."""
+    parts: list[str] = []
+    for raw in tags:
+        low = raw.strip().lower()
+        if not low:
+            continue
+        if "-" in low:
+            fam, rest = low.split("-", 1)
+            if fam in families and rest:
+                parts.append(rest)
+                continue
+        parts.append(low)
+    return " ".join(parts)
+
+
 def load_notes(cam_dir: Path) -> list[NoteDoc]:
     if not cam_dir.is_dir():
         return []
+    vocab = cam_paths.load_tag_vocab(cam_dir)
+    families = {str(k).strip().lower() for k in (vocab.get("families") or {}) if str(k).strip()}
     docs: list[NoteDoc] = []
     for path in sorted(cam_dir.glob("*.md")):
         if path.name in ("INDEX.md", "handoff-current.md"):
@@ -212,7 +230,7 @@ def load_notes(cam_dir: Path) -> list[NoteDoc]:
         title, summary = _extract_title_and_summary(body, note_id)
         name_text = " ".join([note_id, *aliases]).lower()
         meta_text = " ".join([project, *sources]).lower()
-        tags_text = " ".join(tags).lower()
+        tags_text = _tag_search_text(tags, families)
         scored_body = _strip_non_scored_sections(body).lower()
         docs.append(
             NoteDoc(

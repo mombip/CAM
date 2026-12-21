@@ -965,6 +965,67 @@ class TestRecallAndQmdHybridFusion(unittest.TestCase):
             self.assertIn("hit@1=6/6 (100.0%)", proc.stdout)
             self.assertIn("hit@3=6/6 (100.0%)", proc.stdout)
 
+    def test_family_tags_indexed_by_name_part_only_while_tag_filter_stays_exact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            # Add a custom domain family in <vault>/tags.json as well
+            vocab = json.loads((vault / "tags.json").read_text(encoding="utf-8"))
+            vocab["families"]["imaging"] = "Imaging pipeline step"
+            (vault / "tags.json").write_text(json.dumps(vocab, indent=2) + "\n", encoding="utf-8")
+
+            init_cam.create_note(
+                vault,
+                note_id="con-commit-hooks",
+                title="Commit Hooks",
+                project="global",
+                tags=["tool-pytest", "service-s3", "pitfall-environment", "imaging-voronoi"],
+                body_text="# Commit Hooks\n\n## Details\n- Keep checks fast and reproducible.\n",
+                summary="Keep checks fast and reproducible.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="con-release-flow",
+                title="Release Flow",
+                project="global",
+                tags=["ci-cd", "practise-small-commits"],
+                body_text="# Release Flow\n\n## Details\n- Ship incremental releases.\n",
+                summary="Ship incremental releases.",
+            )
+
+            # Generic family prefixes must NOT match notes solely via family tags
+            for fam_word in ("tool", "service", "pitfall", "practise", "imaging"):
+                self.assertEqual(
+                    cam_recall.recall(vault, query=fam_word, limit=6, use_qmd=False),
+                    [],
+                    msg=f"Family prefix '{fam_word}' unexpectedly matched via tag text",
+                )
+
+            # Specific name parts of family tags (and bare hyphenated area tags) DO match
+            self.assertEqual(
+                [d.note_id for d, _ in cam_recall.recall(vault, query="pytest", limit=6, use_qmd=False)],
+                ["con-commit-hooks"],
+            )
+            self.assertEqual(
+                [d.note_id for d, _ in cam_recall.recall(vault, query="voronoi", limit=6, use_qmd=False)],
+                ["con-commit-hooks"],
+            )
+            self.assertEqual(
+                [d.note_id for d, _ in cam_recall.recall(vault, query="ci-cd", limit=6, use_qmd=False)],
+                ["con-release-flow"],
+            )
+
+            # Exact --tags filtering matches ONLY full tag strings
+            self.assertEqual(
+                [d.note_id for d, _ in cam_recall.recall(vault, tags=["tool-pytest"], use_qmd=False)],
+                ["con-commit-hooks"],
+            )
+            self.assertEqual(
+                cam_recall.recall(vault, tags=["pytest"], use_qmd=False),
+                [],
+            )
+
 
 class TestCamMcpServer(unittest.TestCase):
     def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:
