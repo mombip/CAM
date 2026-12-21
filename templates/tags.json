@@ -4,7 +4,8 @@
   "keywords_key": null,
   "exclude_paths": [
     "INDEX.md",
-    "handoff-current.md"
+    "handoff-current.md",
+    "README.md"
   ],
   "main_text_ends_at": [
     "References",
@@ -15,8 +16,8 @@
     "arch": ["arch", "architecture", "design"],
     "dec": ["dec", "decision", "decisions", "adr"],
     "con": ["con", "convention", "conventions", "standard", "guideline"],
-    "bug": ["bug", "bugs", "fix", "gotcha"],
-    "dom": ["dom", "domain", "business-logic"]
+    "bug": ["bug", "bugs", "bugfix", "fix", "fixes", "gotcha"],
+    "dom": ["dom", "domain", "domain-logic", "business-logic"]
   },
   "families": {
     "tool": "CLI tool, library, or framework (e.g. tool-git, tool-pytest, tool-uv)",
@@ -52,6 +53,7 @@
     "config": "Configuration files, environment variables, and feature flags",
     "data": "Data pipelines, serialization, schemas, and ETL",
     "database": "SQL/NoSQL engines, indexing, and query tuning",
+    "dependencies": "Third-party dependencies, versions, and pinning",
     "deployment": "Rollouts, containers, runtime environments, and ops",
     "docs": "Documentation, specs, and Markdown conventions",
     "errors": "Error handling, retries, and fault recovery",
@@ -74,21 +76,37 @@
     "unit-tests": "testing",
     "ci": "ci-cd",
     "cd": "ci-cd",
+    "cicd": "ci-cd",
     "db": "database",
     "sql": "database",
     "perf": "performance",
     "sec": "security",
     "authn": "auth",
     "authz": "auth",
+    "authentication": "auth",
+    "authorization": "auth",
     "deploy": "deployment",
     "doc": "docs",
     "documentation": "docs",
     "ui": "frontend",
     "async": "concurrency",
     "locks": "concurrency",
+    "threading": "concurrency",
     "retries": "errors",
+    "error": "errors",
+    "error-handling": "errors",
     "cache": "caching",
-    "logs": "logging"
+    "log": "logging",
+    "logs": "logging",
+    "configuration": "config",
+    "settings": "config",
+    "localization": "i18n",
+    "l10n": "i18n",
+    "migration": "migrations",
+    "network": "networking",
+    "monitoring": "observability",
+    "metrics": "observability",
+    "deps": "dependencies"
   },
   "umbrellas": {
     "tools": "tool-",

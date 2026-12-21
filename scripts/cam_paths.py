@@ -23,15 +23,15 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
     "schema_version": 1,
     "cap": 4,
     "keywords_key": None,
-    "exclude_paths": ["INDEX.md", "handoff-current.md"],
+    "exclude_paths": ["INDEX.md", "handoff-current.md", "README.md"],
     "main_text_ends_at": ["References", "Relevant Links"],
     "type_from": "prefix",
     "type_aliases": {
         "arch": ["arch", "architecture", "design"],
         "dec": ["dec", "decision", "decisions", "adr"],
         "con": ["con", "convention", "conventions", "standard", "guideline"],
-        "bug": ["bug", "bugs", "fix", "gotcha"],
-        "dom": ["dom", "domain", "business-logic"],
+        "bug": ["bug", "bugs", "bugfix", "fix", "fixes", "gotcha"],
+        "dom": ["dom", "domain", "domain-logic", "business-logic"],
     },
     "families": {
         "tool": "CLI tool, library, or framework (e.g. tool-git, tool-pytest, tool-uv)",
@@ -60,6 +60,7 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
         "config": "Configuration files, environment variables, and feature flags",
         "data": "Data pipelines, serialization, schemas, and ETL",
         "database": "SQL/NoSQL engines, indexing, and query tuning",
+        "dependencies": "Third-party dependencies, versions, and pinning",
         "deployment": "Rollouts, containers, runtime environments, and ops",
         "docs": "Documentation, specs, and Markdown conventions",
         "errors": "Error handling, retries, and fault recovery",
@@ -82,21 +83,37 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
         "unit-tests": "testing",
         "ci": "ci-cd",
         "cd": "ci-cd",
+        "cicd": "ci-cd",
         "db": "database",
         "sql": "database",
         "perf": "performance",
         "sec": "security",
         "authn": "auth",
         "authz": "auth",
+        "authentication": "auth",
+        "authorization": "auth",
         "deploy": "deployment",
         "doc": "docs",
         "documentation": "docs",
         "ui": "frontend",
         "async": "concurrency",
         "locks": "concurrency",
+        "threading": "concurrency",
         "retries": "errors",
+        "error": "errors",
+        "error-handling": "errors",
         "cache": "caching",
+        "log": "logging",
         "logs": "logging",
+        "configuration": "config",
+        "settings": "config",
+        "localization": "i18n",
+        "l10n": "i18n",
+        "migration": "migrations",
+        "network": "networking",
+        "monitoring": "observability",
+        "metrics": "observability",
+        "deps": "dependencies",
     },
     "umbrellas": {
         "tools": "tool-",
@@ -183,14 +200,21 @@ def default_tag_vocab_template_path() -> Path:
     return Path(__file__).resolve().parent.parent / "templates" / "tags.json"
 
 
+def _default_tag_vocab_candidates() -> tuple[Path, Path]:
+    return (
+        default_tag_vocab_template_path(),
+        Path(__file__).resolve().with_name("vocab-general.json"),
+    )
+
+
 def default_tag_vocab_text() -> str:
-    """Return canonical default `tags.json` content (from `templates/tags.json` or built-in fallback)."""
-    tpl = default_tag_vocab_template_path()
-    if tpl.is_file():
-        try:
-            return tpl.read_text(encoding="utf-8")
-        except OSError:
-            pass
+    """Return canonical default `tags.json` content (`templates/tags.json`, `vocab-general.json`, or built-in)."""
+    for candidate in _default_tag_vocab_candidates():
+        if candidate.is_file():
+            try:
+                return candidate.read_text(encoding="utf-8")
+            except OSError:
+                pass
     return json.dumps(DEFAULT_TAG_VOCAB, indent=2) + "\n"
 
 
@@ -201,14 +225,15 @@ def load_tag_vocab(vault: Path | None = None) -> dict[str, Any]:
     partial user files still behave predictably.
     """
     base: dict[str, Any] = copy.deepcopy(DEFAULT_TAG_VOCAB)
-    tpl = default_tag_vocab_template_path()
-    if tpl.is_file():
-        try:
-            loaded_tpl = json.loads(tpl.read_text(encoding="utf-8"))
-            if isinstance(loaded_tpl, dict):
-                base.update(loaded_tpl)
-        except (OSError, ValueError):
-            pass
+    for candidate in _default_tag_vocab_candidates():
+        if candidate.is_file():
+            try:
+                loaded_tpl = json.loads(candidate.read_text(encoding="utf-8"))
+                if isinstance(loaded_tpl, dict):
+                    base.update(loaded_tpl)
+                    break
+            except (OSError, ValueError):
+                pass
 
     if vault is not None:
         vfile = Path(vault) / "tags.json"
