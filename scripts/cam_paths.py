@@ -23,7 +23,7 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
     "schema_version": 1,
     "cap": 4,
     "keywords_key": None,
-    "exclude_paths": ["INDEX.md", "handoff-current.md", "README.md"],
+    "exclude_paths": ["INDEX.md", "handoff-current.md"],
     "main_text_ends_at": ["References", "Relevant Links"],
     "type_from": "prefix",
     "type_aliases": {
@@ -212,8 +212,10 @@ def default_tag_vocab_text() -> str:
     for candidate in _default_tag_vocab_candidates():
         if candidate.is_file():
             try:
-                return candidate.read_text(encoding="utf-8")
-            except OSError:
+                raw = candidate.read_text(encoding="utf-8")
+                if isinstance(json.loads(raw), dict):
+                    return raw
+            except (OSError, ValueError):
                 pass
     return json.dumps(DEFAULT_TAG_VOCAB, indent=2) + "\n"
 

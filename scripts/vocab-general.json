@@ -4,8 +4,7 @@
   "keywords_key": null,
   "exclude_paths": [
     "INDEX.md",
-    "handoff-current.md",
-    "README.md"
+    "handoff-current.md"
   ],
   "main_text_ends_at": [
     "References",

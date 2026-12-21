@@ -152,8 +152,10 @@ Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
 - **Names:** Lowercase kebab-case — either a bare area tag from `tags.json`
   (e.g. `auth`, `testing`, `security`) or `<family>-<name>` using one of the 13
   families (plus any domain families declared in `tags.json`):
-  - *Entity families* (may be moved to body text when pruned): `tool-`,
-    `service-`, `module-`, `app-`, `skill-`, `method-`.
+  - *Entity families* (when pruned by `cam_tags.py`, reported as
+    `missing_from_body` warnings in the plan if absent from the note text so
+    you can fold useful terms into the body): `tool-`, `service-`, `module-`,
+    `app-`, `skill-`, `method-`.
   - *Kind families* (dropped when pruned, never moved to body): `coding-`,
     `pitfall-`, `idea-`, `practise-`, `constraint-`, `rule-`, `git-`.
   - Always name a specific thing (`rule-commit-style`, `tool-pytest`), **never**
@@ -172,21 +174,26 @@ Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
 - **New tags:** Only add a new tag to `~/.cam/tags.json` when no existing tag
   fits **and** it applies to at least 3 notes across at least 2 projects; give
   it a one-line meaning and propose it to the user before adding.
-- **Tag hygiene CLI (`scripts/cam_tags.py`):** Zero-dependency tool with
-  `audit`, `plan`, `apply`, `suggest`, and `gaps` (uses `<vault>/tags.json`,
-  falling back to `scripts/vocab-general.json`):
-  - *Clean an existing vault:* run `python scripts/cam_tags.py audit ~/.cam`,
-    then `python scripts/cam_tags.py plan ~/.cam -o plan.json`, review a sample
-    of planned changes (editing `new` lists where judgment differs), then run
-    `python scripts/cam_tags.py apply ~/.cam plan.json --commit` (creates a
-    checkpoint commit first for any uncommitted edits in changed files, then
-    one commit for the tag pruning and `INDEX.md` sync; undo with
+- **Tag hygiene CLI (`cam_tags.py`, Python 3.10+):** Zero-dependency tool with
+  `audit`, `plan`, `apply`, `suggest`, and `gaps` (bundled at
+  `scripts/cam_tags.py`, `~/.claude/plugins/cam/scripts/cam_tags.py`,
+  `~/.gemini/config/plugins/cam/scripts/cam_tags.py`, or
+  `.claude/cam/scripts/cam_tags.py`; takes `<vault>` positionally and reads
+  `<vault>/tags.json`, falling back to `vocab-general.json` beside the script):
+  - *Clean an existing vault:* run `python <cam_tags.py> audit ~/.cam`, then
+    `python <cam_tags.py> plan ~/.cam -o /tmp/cam-tag-plan.json` (or a scratch
+    path outside your repo), review a sample of planned changes and any
+    `missing_from_body` warnings (editing `new` lists where judgment differs),
+    confirm the plan summary with the user, then run
+    `python <cam_tags.py> apply ~/.cam /tmp/cam-tag-plan.json --commit`
+    (creates a checkpoint commit first for any uncommitted edits in changed
+    files, then one commit for the tag pruning and `INDEX.md` sync; undo with
     `git -C ~/.cam revert <commit>`).
   - *Suggest & discover gaps:* run
-    `python scripts/cam_tags.py suggest ~/.cam --file <note.md>` (or stdin)
-    for evidence-ranked tags, and `python scripts/cam_tags.py gaps ~/.cam` to
-    surface frequent uncovered terms — propose new tags (family or bare area +
-    one-line meaning) to the user before adding them to `~/.cam/tags.json`.
+    `python <cam_tags.py> suggest ~/.cam --file <note.md>` (or stdin) for
+    evidence-ranked tags, and `python <cam_tags.py> gaps ~/.cam` to surface
+    frequent uncovered terms — propose new tags (family or bare area + one-line
+    meaning) to the user before adding them to `~/.cam/tags.json`.
 
 ### Curation Rules
 

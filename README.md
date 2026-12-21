@@ -394,26 +394,28 @@ default (`--strict-tags` to fail), and `cam_recall.py` indexes family tags by
 their name part (`tool-git` → `git`) while keeping `--tags` filtering exact.
 
 To clean existing vaults or discover new tag contexts, use the zero-dependency
-`scripts/cam_tags.py` CLI (or `scripts/cam_tags.sh`), which reads
-`<vault>/tags.json` and falls back to `scripts/vocab-general.json`:
+`scripts/cam_tags.py` CLI (Python 3.10+, or `scripts/cam_tags.sh`). Unlike
+`cam_recall.py` and `validate_cam.py`, `cam_tags.py` takes the vault path
+positionally (e.g. `"${CAM_VAULT:-$HOME/.cam}"`), reads `<vault>/tags.json`,
+and falls back to `scripts/vocab-general.json`:
 
 ```bash
 # 1. Inspect current tag health (counts, echoes, singletons, worst offenders)
-python scripts/cam_tags.py audit ~/.cam
+python scripts/cam_tags.py audit "${CAM_VAULT:-$HOME/.cam}"
 
 # 2. Generate a deterministic pruning plan (nothing written) & review a sample
-python scripts/cam_tags.py plan ~/.cam -o plan.json
+python scripts/cam_tags.py plan "${CAM_VAULT:-$HOME/.cam}" -o /tmp/cam-tag-plan.json
 
 # 3. Apply the reviewed plan (only tags + INDEX.md change; one git commit,
 #    preceded by a checkpoint commit if planned files have uncommitted edits;
 #    undo with: git -C ~/.cam revert <commit>)
-python scripts/cam_tags.py apply ~/.cam plan.json --commit
+python scripts/cam_tags.py apply "${CAM_VAULT:-$HOME/.cam}" /tmp/cam-tag-plan.json --commit
 
 # Suggest evidence-ranked tags for a draft note (stdin or --file)
-python scripts/cam_tags.py suggest ~/.cam --file draft.md
+python scripts/cam_tags.py suggest "${CAM_VAULT:-$HOME/.cam}" --file draft.md
 
 # Find frequent uncovered terms across notes (propose new tags to the user before adding)
-python scripts/cam_tags.py gaps ~/.cam
+python scripts/cam_tags.py gaps "${CAM_VAULT:-$HOME/.cam}"
 ```
 
 ---

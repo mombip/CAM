@@ -165,7 +165,7 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         self.assertEqual(set(vocab.keys()), expected_keys)
         self.assertEqual(vocab["cap"], 4)
         self.assertIsNone(vocab["keywords_key"])
-        self.assertEqual(vocab["exclude_paths"], ["INDEX.md", "handoff-current.md", "README.md"])
+        self.assertEqual(vocab["exclude_paths"], ["INDEX.md", "handoff-current.md"])
         self.assertEqual(vocab["main_text_ends_at"], ["References", "Relevant Links"])
         self.assertEqual(vocab["type_from"], "prefix")
         self.assertEqual(vocab["family_min_df"], 3)
@@ -205,6 +205,25 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         self.assertTrue((SCRIPTS_DIR / "cam_tags.sh").is_file())
         self.assertIn("cam_tags.py", install_cam.RUNTIME_SCRIPTS)
         self.assertIn("vocab-general.json", install_cam.RUNTIME_SCRIPTS)
+
+        # cam_paths fallback chain: missing/corrupt templates/tags.json -> vocab-general.json -> DEFAULT_TAG_VOCAB
+        with tempfile.TemporaryDirectory() as tmp:
+            corrupt = Path(tmp) / "corrupt.json"
+            corrupt.write_text("{not-json", encoding="utf-8", newline="\n")
+            missing = Path(tmp) / "missing.json"
+            with mock.patch.object(
+                cam_paths, "_default_tag_vocab_candidates", return_value=(corrupt, script_vocab_path)
+            ):
+                self.assertEqual(
+                    cam_paths.default_tag_vocab_text(),
+                    script_vocab_path.read_text(encoding="utf-8"),
+                )
+                self.assertEqual(cam_paths.load_tag_vocab(None), vocab)
+            with mock.patch.object(
+                cam_paths, "_default_tag_vocab_candidates", return_value=(corrupt, missing)
+            ):
+                self.assertEqual(json.loads(cam_paths.default_tag_vocab_text()), cam_paths.DEFAULT_TAG_VOCAB)
+                self.assertEqual(cam_paths.load_tag_vocab(None), cam_paths.DEFAULT_TAG_VOCAB)
 
 
 class TestInitAndValidateVault(unittest.TestCase):
@@ -1931,6 +1950,8 @@ class TestInstallCam(unittest.TestCase):
             self.assertIn("existing", merged_mcp["mcpServers"])
             self.assertIn("cam", merged_mcp["mcpServers"])
             self.assertEqual(merged_mcp["mcpServers"]["cam"]["env"]["CAM_VAULT"], str(ws / ".cam"))
+            self.assertTrue((ws / ".claude" / "cam" / "scripts" / "cam_tags.py").is_file())
+            self.assertTrue((ws / ".claude" / "cam" / "scripts" / "vocab-general.json").is_file())
             self.assertEqual(validate_cam.validate_vault(ws / ".cam"), [])
 
             # Re-run is idempotent
@@ -2225,6 +2246,7 @@ class TestCamTagsTool(unittest.TestCase):
             f"## References\n"
             f"{references}\n",
             encoding="utf-8",
+            newline="\n",
         )
         return p
 
@@ -2266,9 +2288,11 @@ class TestCamTagsTool(unittest.TestCase):
             "- [[dec-use-queue]] — Workers share one queue. [decision, adr, tool-zebra, concurrency, tests, shop]\n"
             "- [[con-style-0]] — Lint and cache checks. [testing, caching, module-alpha, module-beta]\n",
             encoding="utf-8",
+            newline="\n",
         )
-        (v / "handoff-current.md").write_text("---\ntags: [x]\n---\n# Handoff\n", encoding="utf-8")
-        (v / "README.md").write_text("---\ntags: [readme-noise]\n---\n# Readme\n", encoding="utf-8")
+        (v / "handoff-current.md").write_text(
+            "---\ntags: [x]\n---\n# Handoff\n", encoding="utf-8", newline="\n"
+        )
         return v
 
     def _plan_of(self, vault: Path, cap: int | None = None) -> dict:
@@ -2278,25 +2302,38 @@ class TestCamTagsTool(unittest.TestCase):
     def _entry(self, plan: dict, rel: str) -> dict | None:
         return next((e for e in plan["notes"] if e["path"] == rel), None)
 
-    def _run_cli(self, argv: list[str]) -> str:
+    def _run_cli(self, argv: list[str], *, stdin_text: str | None = None) -> tuple[str, str]:
         buf = io.StringIO()
         err = io.StringIO()
         with mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
-            rc = cam_tags.main(argv)
+            if stdin_text is not None:
+                with mock.patch("sys.stdin", io.StringIO(stdin_text)):
+                    rc = cam_tags.main(argv)
+            else:
+                rc = cam_tags.main(argv)
         self.assertEqual(rc, 0)
-        return buf.getvalue()
+        return buf.getvalue(), err.getvalue()
 
     def test_plan_fallback_vocab_rules_cap_family_limit_and_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = self._make_cam_vault(Path(tmp), with_vocab=False)
-            # Over-cap + 3 members of module- family + project echo
+            # Exercises FAMILY_MAX=2 (3 module-* tags before cap is reached) AND project_echo kept & reported
             self._write_cam_note(
                 vault,
-                "arch-many-tags",
-                ["testing", "caching", "module-alpha", "module-beta", "module-gamma", "shop"],
-                title="Many Tags",
-                summary="Testing alpha and beta modules with caching.",
+                "arch-family-and-echo",
+                ["testing", "module-alpha", "module-beta", "module-gamma", "shop"],
+                title="Family And Echo",
+                summary="Testing alpha, beta, and gamma modules.",
                 project="shop",
+                block_list=False,
+            )
+            # Exercises total CAP=4 drop + missing_from_body on demoted entity tag
+            self._write_cam_note(
+                vault,
+                "arch-over-cap",
+                ["testing", "caching", "security", "api", "module-gamma"],
+                title="Over Cap",
+                summary="Testing caching, security, and api endpoints.",
                 block_list=False,
             )
             # Type echo, bare family word, umbrella, drop list, synonym, entity vs kind min_df
@@ -2341,30 +2378,37 @@ class TestCamTagsTool(unittest.TestCase):
             # Excluded vault files never enter plan
             self.assertIsNone(self._entry(plan, "INDEX.md"))
             self.assertIsNone(self._entry(plan, "handoff-current.md"))
-            self.assertIsNone(self._entry(plan, "README.md"))
             # Compliant filler notes omitted from plan
             self.assertIsNone(self._entry(plan, "con-style-0.md"))
 
             # dec-use-queue: block list parsed, type echoes dropped, synonym mapped, entity missing from body warned
             e_q = self._entry(plan, "dec-use-queue.md")
-            assert e_q is not None
+            self.assertIsNotNone(e_q)
             self.assertEqual(e_q["old"], ["decision", "adr", "tool-zebra", "concurrency", "tests"])
             self.assertEqual(e_q["new"], ["concurrency", "testing"])
             self.assertEqual(e_q["to_keywords"], [])
             self.assertEqual(e_q["warnings"], ["missing_from_body: zebra"])
 
-            # arch-many-tags: capped to 4, max 2 module-*, entity demoted -> warning, project_echo kept & reported
-            e_many = self._entry(plan, "arch-many-tags.md")
-            assert e_many is not None
-            self.assertEqual(len(e_many["new"]), 4)
-            self.assertLessEqual(sum(t.startswith("module-") for t in e_many["new"]), 2)
-            self.assertNotIn("module-gamma", e_many["new"])
-            self.assertIn("missing_from_body: gamma", e_many["warnings"])
-            self.assertTrue({"testing", "caching"}.issubset(set(e_many["new"])))
+            # arch-family-and-echo: FAMILY_MAX=2 rejects 3rd module-* while shop stays and warns project_echo
+            e_fam = self._entry(plan, "arch-family-and-echo.md")
+            self.assertIsNotNone(e_fam)
+            self.assertEqual(len(e_fam["new"]), 4)
+            self.assertEqual(sum(t.startswith("module-") for t in e_fam["new"]), 2)
+            self.assertNotIn("module-gamma", e_fam["new"])
+            self.assertIn("shop", e_fam["new"])
+            self.assertIn("project_echo: shop", e_fam["warnings"])
+            self.assertTrue(any("more than 2 module- tags" in r for r in e_fam["reasons"]))
+
+            # arch-over-cap: total cap=4 drops 5th tag & warns missing_from_body on demoted entity
+            e_cap = self._entry(plan, "arch-over-cap.md")
+            self.assertIsNotNone(e_cap)
+            self.assertEqual(e_cap["new"], ["testing", "caching", "security", "api"])
+            self.assertIn("missing_from_body: gamma", e_cap["warnings"])
+            self.assertTrue(any("over the cap of 4" in r for r in e_cap["reasons"]))
 
             # bug-retry-loop: echoes, bare family, umbrella, drop, kind<min_df dropped; yak already in summary (no warning)
             e_retry = self._entry(plan, "bug-retry-loop.md")
-            assert e_retry is not None
+            self.assertIsNotNone(e_retry)
             self.assertEqual(e_retry["new"], ["pitfall-retries", "testing"])
             self.assertEqual(e_retry["warnings"], [])
             why = " ".join(e_retry["reasons"])
@@ -2376,7 +2420,8 @@ class TestCamTagsTool(unittest.TestCase):
             # Never-empty vs no resurrection
             e_lonely = self._entry(plan, "bug-lonely.md")
             e_hollow = self._entry(plan, "bug-hollow.md")
-            assert e_lonely is not None and e_hollow is not None
+            self.assertIsNotNone(e_lonely)
+            self.assertIsNotNone(e_hollow)
             self.assertEqual(e_lonely["new"], ["tool-zebra"])
             self.assertEqual(e_lonely["warnings"], [])
             self.assertEqual(e_hollow["new"], [])
@@ -2393,7 +2438,7 @@ class TestCamTagsTool(unittest.TestCase):
             plan = json.loads(plan_file.read_text(encoding="utf-8"))
             self.assertTrue(plan["vocab"].endswith("tags.json"))
 
-            out = self._run_cli(["apply", str(vault), str(plan_file)])
+            out, _ = self._run_cli(["apply", str(vault), str(plan_file)])
             self.assertIn("notes rewritten: 1", out)
 
             after = note.read_text(encoding="utf-8")
@@ -2432,10 +2477,74 @@ class TestCamTagsTool(unittest.TestCase):
                     "tags: [testing, tool-zebra]", "tags: [testing, security]"
                 ),
                 encoding="utf-8",
+                newline="\n",
             )
-            out_stale = self._run_cli(["apply", str(vault), str(stale_plan)])
+            out_stale, _ = self._run_cli(["apply", str(vault), str(stale_plan)])
             self.assertIn("skipped con-stale.md: changed since planning", out_stale)
             self.assertIn("tags: [testing, security]", stale.read_text(encoding="utf-8"))
+
+    def test_init_cam_vault_validates_after_apply_and_excludes_tail_sections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            for i in range(3):
+                init_cam.create_note(
+                    vault,
+                    note_id=f"con-base-{i}",
+                    title=f"Base {i}",
+                    project="global",
+                    tags=["testing", "tool-ruff"],
+                    summary="Base convention with ruff.",
+                )
+            # Write a legacy over-tagged note whose entity/tag terms appear ONLY under References/Relevant Links
+            legacy = vault / "dec-tail-sections.md"
+            legacy.write_text(
+                "---\n"
+                "id: dec-tail-sections\n"
+                "project: billing\n"
+                "tags: [decision, tool-zebra, caching, testing, security]\n"
+                "links: [con-base-0]\n"
+                "source_files: []\n"
+                "updated: 2026-01-02\n"
+                "---\n\n"
+                "# Tail Sections\n\n"
+                "## Summary\n"
+                "- Core policy on security.\n\n"
+                "## References\n"
+                "- Mentions zebra and caching only in References.\n\n"
+                "## Relevant Links\n"
+                "- Mentions [[con-base-0]] and testing only in Relevant Links.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            idx = vault / "INDEX.md"
+            idx.write_text(
+                idx.read_text(encoding="utf-8")
+                + "- [[dec-tail-sections]] — Core policy on security. [decision, tool-zebra, caching, testing, security, billing]\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            # Exercise plan stdout JSON + stderr summary mode (without -o)
+            stdout_plan, stderr_summary = self._run_cli(["plan", str(vault)])
+            plan = json.loads(stdout_plan)
+            self.assertIn("notes changed: 1", stderr_summary)
+            entry = self._entry(plan, "dec-tail-sections.md")
+            self.assertIsNotNone(entry)
+            # `zebra` only appeared under ## References (excluded by main_text_ends_at) -> warned missing_from_body
+            self.assertIn("missing_from_body: zebra", entry["warnings"])
+            self.assertNotIn("decision", entry["new"])
+            self.assertIn("security", entry["new"])
+
+            plan_file = root / "plan.json"
+            plan_file.write_text(stdout_plan, encoding="utf-8", newline="\n")
+            self._run_cli(["apply", str(vault), str(plan_file)])
+
+            # Entire vault passes validate_cam cleanly with zero hard errors and zero tag warnings
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+            self.assertEqual(validate_cam.collect_tag_warnings(vault), [])
+            self.assertIn("billing]", (vault / "INDEX.md").read_text(encoding="utf-8"))
 
     def test_apply_commit_checkpoints_dirty_edits_and_reverts_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2456,16 +2565,21 @@ class TestCamTagsTool(unittest.TestCase):
             note.write_text(
                 note.read_text(encoding="utf-8") + "- Uncommitted manual note edit.\n",
                 encoding="utf-8",
+                newline="\n",
             )
-            (vault / "scratch.md").write_text("no front matter\n", encoding="utf-8")
+            (vault / "scratch.md").write_text("no front matter\n", encoding="utf-8", newline="\n")
 
             plan_file = root / "plan.json"
             self._run_cli(["plan", str(vault), "-o", str(plan_file)])
-            out = self._run_cli(["apply", str(vault), str(plan_file), "--commit"])
+            out, _ = self._run_cli(["apply", str(vault), str(plan_file), "--commit"])
             self.assertIn("committed: tags: prune to 4 per note (1 notes)", out)
 
             log = subprocess.run(
-                [*git, "log", "--format=%s"], capture_output=True, text=True, check=True
+                [*git, "log", "--format=%s"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
             ).stdout.splitlines()
             self.assertEqual(
                 log,
@@ -2480,12 +2594,17 @@ class TestCamTagsTool(unittest.TestCase):
                     [*git, "show", "--name-only", "--format=", "HEAD"],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     check=True,
                 ).stdout.split()
             )
             self.assertEqual(head_files, ["INDEX.md", "dec-use-queue.md"])
             status = subprocess.run(
-                [*git, "status", "--short"], capture_output=True, text=True, check=True
+                [*git, "status", "--short"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
             ).stdout
             self.assertIn("?? scratch.md", status)
 
@@ -2531,31 +2650,31 @@ class TestCamTagsTool(unittest.TestCase):
             )
 
             # audit
-            audit_out = self._run_cli(["audit", str(vault)])
+            audit_out, _ = self._run_cli(["audit", str(vault)])
             self.assertIn("vocabulary:", audit_out)
             self.assertIn("type echoes: 2:", audit_out)
             self.assertIn("project echoes (report only): 3:", audit_out)
             self.assertIn("notes over the cap: 1", audit_out)
             self.assertIn("dec-use-queue.md", audit_out)
 
-            # suggest with >= 2 matched tags -> uncovered is empty
+            # suggest with >= 2 matched tags via --file -> uncovered is empty
             draft_hit = root / "draft-hit.md"
             draft_hit.write_text(
                 "# Queue Caching\n\nThe caching layer broke the tests of the quasar engine.\n",
                 encoding="utf-8",
+                newline="\n",
             )
-            sug_hit = json.loads(
-                self._run_cli(["suggest", str(vault), "--file", str(draft_hit)])
-            )
+            sug_hit_raw, _ = self._run_cli(["suggest", str(vault), "--file", str(draft_hit)])
+            sug_hit = json.loads(sug_hit_raw)
             self.assertEqual([t["tag"] for t in sug_hit["tags"]][:2], ["caching", "testing"])
             self.assertEqual(sug_hit["uncovered"], [])
 
-            # suggest with < 2 matched tags -> proposes uncovered term
-            draft_new = root / "draft-new.md"
-            draft_new.write_text("Nimbus refuses large batches.\n", encoding="utf-8")
-            sug_new = json.loads(
-                self._run_cli(["suggest", str(vault), "--file", str(draft_new)])
+            # suggest with < 2 matched tags via stdin -> proposes uncovered term
+            sug_new_raw, _ = self._run_cli(
+                ["suggest", str(vault)],
+                stdin_text="Nimbus refuses large batches.\n",
             )
+            sug_new = json.loads(sug_new_raw)
             self.assertEqual(sug_new["tags"], [])
             self.assertEqual(
                 sug_new["uncovered"],
@@ -2570,13 +2689,14 @@ class TestCamTagsTool(unittest.TestCase):
             )
 
             # gaps (JSON + text)
-            gaps_data = json.loads(self._run_cli(["gaps", str(vault), "--json"]))
+            gaps_raw, _ = self._run_cli(["gaps", str(vault), "--json"])
+            gaps_data = json.loads(gaps_raw)
             by_term = {g["term"]: g for g in gaps_data}
             self.assertEqual(by_term["quasar"]["df"], 3)
             self.assertEqual(by_term["quasar-pump"]["df"], 3)
             self.assertNotIn("nimbus", by_term)
             self.assertFalse({"abc", "abc-120"} & set(by_term))
-            gaps_text = self._run_cli(["gaps", str(vault)])
+            gaps_text, _ = self._run_cli(["gaps", str(vault)])
             self.assertIn("quasar", gaps_text)
 
     def test_bundled_cam_tags_and_shell_wrapper_run_standalone(self) -> None:
@@ -2601,6 +2721,7 @@ class TestCamTagsTool(unittest.TestCase):
                     [sys.executable, str(bundled), "audit", str(vault)],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     check=False,
                 )
                 self.assertEqual(proc.returncode, 0, msg=proc.stderr)
@@ -2611,6 +2732,7 @@ class TestCamTagsTool(unittest.TestCase):
                     [str(SCRIPTS_DIR / "cam_tags.sh"), "audit", str(vault)],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
                     check=False,
                 )
                 self.assertEqual(sh_proc.returncode, 0, msg=sh_proc.stderr)
