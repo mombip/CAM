@@ -118,6 +118,9 @@ class TestRepoManifestsAndSync(unittest.TestCase):
             "cam_handoff",
             "qmd_vector_search",
             "cam_recall.py",
+            "### Tags",
+            "tags.json",
+            "practise-",
             "rg -n",
             "grep -rn",
         ):

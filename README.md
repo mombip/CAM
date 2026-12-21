@@ -63,7 +63,7 @@ CAM/
 │   ├── mcp_config.json
 │   ├── rules/AGENTS.md
 │   └── skills/cam/SKILL.md
-├── templates/                       # Vault & config templates (INDEX.md, handoff, note, MCP)
+├── templates/                       # Vault & config templates (INDEX.md, handoff, note, tags.json, MCP)
 ├── scripts/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
@@ -154,7 +154,7 @@ irm https://raw.githubusercontent.com/<owner>/CAM/main/scripts/init_cam.py | pyt
 ### What Global Install Sets Up
 
 Running `python scripts/install_cam.py --global` configures:
-- **Shared Cross-Project Vault:** `~/.cam/` (`INDEX.md`, `handoff-current.md`, `.gitignore`, and local `git init`)
+- **Shared Cross-Project Vault:** `~/.cam/` (`INDEX.md`, `handoff-current.md`, `tags.json`, `.gitignore`, and local `git init`)
 - **Claude Code:** `~/.claude/skills/cam/SKILL.md` and `~/.claude/plugins/cam/` (self-contained `cam_mcp.py`, `cam_hook.py`, `hooks/hooks.json`, `.mcp.json`, and `.claude-plugin/marketplace.json`)
 - **Google Antigravity:** `~/.gemini/config/plugins/cam/` (`plugin.json`, `hooks.json`, `mcp_config.json`, `rules/AGENTS.md`, copied `skills/cam/SKILL.md`, and bundled scripts — auto-discovered live)
 - **Codex & Open Agent Standard:** `~/.agents/skills/cam/SKILL.md`
@@ -236,7 +236,7 @@ tools (`qmd_search`, `qmd_vector_search`, `qmd_get`) exposed directly alongside
 ```bash
 # Hybrid local search from any terminal
 python scripts/cam_recall.py "authentication token rotation"
-python scripts/cam_recall.py --tags conventions --prefix con
+python scripts/cam_recall.py --tags errors --prefix con
 
 # Measure hit@1 / hit@3 on a JSON set of {query, expected} benchmark cases
 python scripts/cam_recall.py --no-qmd --eval queries.json
@@ -246,10 +246,10 @@ python scripts/init_cam.py --new-note con-error-handling \
   --project global \
   --title "Error Handling Standard" \
   --aliases "typed errors,error enum" \
-  --tags "conventions,errors" \
+  --tags "errors,coding-error-handling" \
   --summary "Always return typed domain errors at module boundaries."
 
-# Validate ~/.cam/ invariants (line limits, frontmatter, index, wikilinks)
+# Validate ~/.cam/ invariants (hard errors + advisory tag hygiene warnings; --strict-tags to fail on tag warnings)
 python scripts/validate_cam.py
 ```
 
@@ -372,12 +372,24 @@ Standardized sections: `## Active Goal`, `## Recent Changes`,
 id: dec-storage-engine
 project: global
 aliases: [embedded db, sqlite storage]  # optional: synonyms / second-language terms
-tags: [decision, storage]
+tags: [storage, database]
 links: [arch-core-pipeline]
 source_files: [src/storage/engine.ts]
 updated: 2026-12-20
 ---
 ```
+
+### Tag Hygiene (`~/.cam/tags.json`)
+`init_cam.py` seeds `~/.cam/tags.json` from `templates/tags.json` only when
+missing (never overwriting a user's vocabulary). By default, notes carry at
+most **4** lowercase kebab-case tags (**max 2 per family**), drawn from bare
+area tags or `<family>-<name>` members (`tool-`, `service-`, `module-`, `app-`,
+`coding-`, `skill-`, `pitfall-`, `method-`, `idea-`, `practise-`,
+`constraint-`, `rule-`, `git-`), without repeating note prefixes (`arch-`/`dec-`/
+`con-`/`bug-`/`dom-`), bare family words, or provenance. `cam_save` normalizes
+and caps tags with non-fatal warnings, `validate_cam.py` emits tag warnings by
+default (`--strict-tags` to fail), and `cam_recall.py` indexes family tags by
+their name part (`tool-git` → `git`) while keeping `--tags` filtering exact.
 
 ---
 

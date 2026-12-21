@@ -139,17 +139,48 @@ updated: YYYY-MM-DD
 Set `project: global` for reusable cross-project standards/lessons, or
 `project: <repo-name>` for repo-specific facts (still searchable from any
 project!). `aliases:` is optional and boosts zero-dependency BM25F recall for
-synonyms, acronyms, and non-English query terms (omitted when empty). Keep
-`tags:` lowercase kebab-case (`cam_save` normalizes them automatically) and put
-import/origin metadata in an optional `source:` key rather than in `tags:`.
+synonyms, acronyms, and non-English query terms (omitted when empty).
+
+### Tags
+
+Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
+`templates/tags.json` when missing):
+
+- **Budget:** At most **4 tags** (`cap` in `tags.json`) per note, and at most
+  **2 tags from the same family**. Pick only areas, kinds, or entities an agent
+  filters by (`--tags` / `tags:`).
+- **Names:** Lowercase kebab-case — either a bare area tag from `tags.json`
+  (e.g. `auth`, `testing`, `security`) or `<family>-<name>` using one of the 13
+  families (plus any domain families declared in `tags.json`):
+  - *Entity families* (may be moved to body text when pruned): `tool-`,
+    `service-`, `module-`, `app-`, `skill-`, `method-`.
+  - *Kind families* (dropped when pruned, never moved to body): `coding-`,
+    `pitfall-`, `idea-`, `practise-`, `constraint-`, `rule-`, `git-`.
+  - Always name a specific thing (`rule-commit-style`, `tool-pytest`), **never**
+    the bare family word (`rule`, `tool`, `pitfall`).
+- **Never a tag:**
+  - The note's prefix/type or a synonym of it (`type_aliases`: e.g.
+    `architecture` on `arch-`, `decision`/`adr` on `dec-`, `convention` on
+    `con-`, `bug`/`fix`/`gotcha` on `bug-`, `domain` on `dom-`).
+  - Provenance (imports or tool runs — Git history records provenance, never
+    tags).
+  - Relations between notes (use `links:` / `[[note-id]]`) or one-off exact
+    terms, IDs, or versions (keep them in the note body or `aliases:`).
+- **Search behavior:** `cam_search` / `cam_recall.py` indexes family tags by
+  their name part only (`tool-git` → `git`) so generic family prefixes do not
+  flood search, while `--tags` / `tags:` filtering remains exact on full tags.
+- **New tags:** Only add a new tag to `~/.cam/tags.json` when no existing tag
+  fits **and** it applies to at least 3 notes across at least 2 projects; give
+  it a one-line meaning and propose it to the user before adding.
 
 ### Curation Rules
 
 1. **Use `cam_save` MCP tool** (preferred): validates the `<80`-line limit,
-   normalizes `tags:` and `links:`, drops non-existent frontmatter link targets
-   (always verify target IDs in `INDEX.md` or via `cam_search` before linking),
-   updates `~/.cam/INDEX.md` automatically, and triggers `qmd update` if QMD is
-   installed.
+   normalizes and caps `tags:` per `~/.cam/tags.json` (dropping type echoes,
+   bare family words, and overflow with a warning), normalizes `links:` and
+   drops non-existent frontmatter targets (always verify target IDs in
+   `INDEX.md` or via `cam_search` before linking), updates `~/.cam/INDEX.md`
+   automatically, and triggers `qmd update` if QMD is installed.
 2. **Stay Atomic (< 80 lines):** If a note grows past ~70 lines, split it into
    two focused notes linked with `[[note-id]]`.
 3. **Update Existing Notes First:** Prefer editing an existing note and bumping
