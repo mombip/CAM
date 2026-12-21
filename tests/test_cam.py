@@ -6,12 +6,15 @@ import http.server
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -124,9 +127,13 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
         gemini_md = (REPO_ROOT / "GEMINI.md").read_text(encoding="utf-8")
         template_md = (REPO_ROOT / "templates" / "AGENTS.md").read_text(encoding="utf-8")
+        ag_rules_md = (REPO_ROOT / "antigravity-plugin" / "rules" / "AGENTS.md").read_text(
+            encoding="utf-8"
+        )
         self.assertEqual(agents_md, claude_md)
         self.assertEqual(agents_md, gemini_md)
         self.assertEqual(agents_md, template_md)
+        self.assertEqual(agents_md, ag_rules_md)
 
 
 class TestInitAndValidateVault(unittest.TestCase):
@@ -191,69 +198,188 @@ class TestInitAndValidateVault(unittest.TestCase):
     def test_git_autocommit_and_bare_remote_sync(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"
-
-            # 1. Initialize git-backed vault and create a note (triggers real git auto-commit)
-            init_cam.init_vault(vault, git_init=True)
-            init_cam.create_note(
-                vault,
-                note_id="dec-git-vault",
-                title="Git-Backed Vault",
-                project="global",
-                tags=["git", "backup"],
-                summary="Every memory save creates an atomic Git commit.",
-            )
-
-            log = subprocess.run(
-                ["git", "-C", str(vault), "log", "--oneline"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-            self.assertIn("cam: initialize memory vault", log)
-            self.assertIn("cam: save dec-git-vault (global)", log)
-
-            # 2. Untracked manual Obsidian edit is committed cleanly via cmd_sync (without remote)
-            (vault / "INDEX.md").write_text(
-                (vault / "INDEX.md").read_text(encoding="utf-8") + "<!-- manual edit -->\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(cam_git.cmd_sync(vault, message="cam: sync manual obsidian edit"), 0)
-
-            log_after = subprocess.run(
-                ["git", "-C", str(vault), "log", "--oneline"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-            self.assertIn("cam: sync manual obsidian edit", log_after)
-
-            # 3. CAM_GIT_AUTOCOMMIT=0 skips auto-commit while still writing the file
-            old_env = os.environ.get("CAM_GIT_AUTOCOMMIT")
-            os.environ["CAM_GIT_AUTOCOMMIT"] = "0"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
             try:
+                # 1. Initialize git-backed vault and create a note (triggers real git auto-commit)
+                init_cam.init_vault(vault, git_init=True)
                 init_cam.create_note(
                     vault,
-                    note_id="con-no-autocommit",
-                    title="Opt Out Auto Commit",
-                    summary="File written without auto-committing.",
+                    note_id="dec-git-vault",
+                    title="Git-Backed Vault",
+                    project="global",
+                    tags=["git", "backup"],
+                    summary="Every memory save creates an atomic Git commit.",
                 )
+
+                log = subprocess.run(
+                    ["git", "-C", str(vault), "log", "--oneline"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("cam: initialize memory vault", log)
+                self.assertIn("cam: save dec-git-vault (global)", log)
+
+                # 2. Untracked manual Obsidian edit is committed cleanly via cmd_sync (without remote)
+                (vault / "INDEX.md").write_text(
+                    (vault / "INDEX.md").read_text(encoding="utf-8") + "<!-- manual edit -->\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(cam_git.cmd_sync(vault, message="cam: sync manual obsidian edit"), 0)
+
+                log_after = subprocess.run(
+                    ["git", "-C", str(vault), "log", "--oneline"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("cam: sync manual obsidian edit", log_after)
+
+                # 3. CAM_GIT_AUTOCOMMIT=0 skips auto-commit while still writing the file
+                old_env = os.environ.get("CAM_GIT_AUTOCOMMIT")
+                os.environ["CAM_GIT_AUTOCOMMIT"] = "0"
+                try:
+                    init_cam.create_note(
+                        vault,
+                        note_id="con-no-autocommit",
+                        title="Opt Out Auto Commit",
+                        summary="File written without auto-committing.",
+                    )
+                finally:
+                    if old_env is None:
+                        os.environ.pop("CAM_GIT_AUTOCOMMIT", None)
+                    else:
+                        os.environ["CAM_GIT_AUTOCOMMIT"] = old_env
+
+                dirty = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("con-no-autocommit.md", dirty)
+
+                # 4. Wiring and updating remote origin works cleanly
+                self.assertEqual(cam_git.cmd_remote(vault, "https://example.invalid/cam-vault.git"), 0)
+                self.assertEqual(cam_git.has_origin(vault), "https://example.invalid/cam-vault.git")
             finally:
-                if old_env is None:
-                    os.environ.pop("CAM_GIT_AUTOCOMMIT", None)
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
                 else:
-                    os.environ["CAM_GIT_AUTOCOMMIT"] = old_env
+                    os.environ["CAM_STATE_DIR"] = old_state
 
-            dirty = subprocess.run(
-                ["git", "-C", str(vault), "status", "--porcelain"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-            self.assertIn("con-no-autocommit.md", dirty)
+    def test_git_autocommit_scoped_paths_do_not_sweep_manual_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                init_cam.init_vault(vault, git_init=True)
+                # Manual unstaged file + manually pre-staged file (e.g. edited in Obsidian)
+                (vault / "manual-unstaged.md").write_text("# Unstaged\n", encoding="utf-8")
+                (vault / "manual-staged.md").write_text("# Pre-staged\n", encoding="utf-8")
+                subprocess.run(
+                    ["git", "-C", str(vault), "add", "manual-staged.md"],
+                    check=True,
+                    capture_output=True,
+                )
 
-            # 4. Wiring and updating remote origin works cleanly
-            self.assertEqual(cam_git.cmd_remote(vault, "https://example.invalid/cam-vault.git"), 0)
-            self.assertEqual(cam_git.has_origin(vault), "https://example.invalid/cam-vault.git")
+                saved = init_cam.create_note(
+                    vault,
+                    note_id="con-scoped-commit",
+                    title="Scoped Commit",
+                    project="global",
+                    tags=["git"],
+                    summary="Commits only the saved note and INDEX.md.",
+                )
+
+                committed_files = set(
+                    subprocess.run(
+                        ["git", "-C", str(vault), "show", "--name-only", "--pretty=format:", "HEAD"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.splitlines()
+                ) - {""}
+                self.assertEqual(committed_files, {"con-scoped-commit.md", "INDEX.md"})
+
+                status = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("A  manual-staged.md", status)
+                self.assertIn("?? manual-unstaged.md", status)
+
+                # Unchanged target path returns clean even when unrelated files are dirty
+                ok, reason = cam_git.auto_commit(vault, "noop", paths=[saved])
+                self.assertFalse(ok)
+                self.assertEqual(reason, "clean")
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
+    def test_vault_lock_serializes_concurrent_saves_and_git_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                init_cam.init_vault(vault, git_init=True)
+                errors: list[Exception] = []
+
+                def _worker(idx: int) -> None:
+                    try:
+                        init_cam.create_note(
+                            vault,
+                            note_id=f"con-parallel-{idx}",
+                            title=f"Parallel Note {idx}",
+                            project="global",
+                            tags=["concurrency"],
+                            summary=f"Concurrent save #{idx}.",
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(exc)
+
+                threads = [threading.Thread(target=_worker, args=(i,)) for i in range(6)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=20)
+
+                self.assertEqual(errors, [])
+                self.assertEqual(validate_cam.validate_vault(vault), [])
+                # No lock files ever created inside the vault itself
+                self.assertEqual(list(vault.glob("*.lock")), [])
+
+                log = subprocess.run(
+                    ["git", "-C", str(vault), "log", "--oneline"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                for i in range(6):
+                    self.assertIn(f"cam: save con-parallel-{i} (global)", log)
+
+                dirty = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                self.assertEqual(dirty, "")
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
 
     def test_obsidian_wikilink_aliases_headings_and_property_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -487,13 +613,222 @@ class TestRecallAndQmdHybridFusion(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_qmd_offline_cache_skips_repeat_connects_and_is_keyed_by_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            old_ttl = os.environ.get("CAM_QMD_OFFLINE_TTL")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            os.environ.pop("CAM_QMD_OFFLINE_TTL", None)
+            try:
+                offline_url = "http://127.0.0.1:1/mcp"
+                other_url = "http://127.0.0.1:2/mcp"
+
+                with mock.patch(
+                    "socket.create_connection", side_effect=OSError("connection refused")
+                ) as m_conn:
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("test query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 1)
+                    _, kwargs = m_conn.call_args
+                    self.assertLessEqual(kwargs["timeout"], 0.15)
+
+                    # Second call to the same URL hits negative cache (0 socket calls)
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("another query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 1)
+
+                    # Different endpoint URL is NOT blocked by offline_url's cache entry
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("other query", qmd_endpoint=other_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 2)
+
+                    # Clearing the entry allows probing offline_url again
+                    cam_recall.clear_qmd_offline_cache(offline_url)
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("retry query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 3)
+
+                    # Setting CAM_QMD_OFFLINE_TTL=0 bypasses negative cache
+                    os.environ["CAM_QMD_OFFLINE_TTL"] = "0"
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("no cache", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 4)
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+                if old_ttl is None:
+                    os.environ.pop("CAM_QMD_OFFLINE_TTL", None)
+                else:
+                    os.environ["CAM_QMD_OFFLINE_TTL"] = old_ttl
+
+    def test_aliases_bilingual_weights_sections_and_filter_safe_bounded_one_hop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            # Create 8 notes sharing a ubiquitous broad tag ("common-tag") to verify IDF/tag dampening
+            init_cam.create_note(
+                vault,
+                note_id="arch-oauth-flow",
+                title="OAuth Session Flow",
+                project="api",
+                aliases=["uwierzytelnianie", "sso login"],
+                tags=["common-tag", "security"],
+                body_text=(
+                    "# OAuth Session Flow\n\n"
+                    "## Details\n"
+                    "- PKCE handshake stores encrypted cookies.\n\n"
+                    "## Links\n"
+                    "- Mentions [[bug-cache-stampede]] only in Links section.\n\n"
+                    "## History\n"
+                    "- Old legacy kerberos note text should not score.\n"
+                ),
+                summary="OAuth PKCE session handling.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="bug-cache-stampede",
+                title="Cache Stampede Fix",
+                project="api",
+                aliases=["błąd pamięci podręcznej"],
+                tags=["common-tag", "redis"],
+                links=["arch-oauth-flow"],
+                body_text="# Cache Stampede Fix\n\n## Details\n- Singleflight coalescing prevents thundering herd.\n",
+                summary="Uses singleflight lock for hot keys.",
+            )
+            init_cam.create_note(
+                vault,
+                note_id="dec-queue-engine",
+                title="Queue Engine Choice",
+                project="worker",
+                tags=["common-tag", "queues"],
+                links=["bug-cache-stampede"],
+                body_text="# Queue Engine Choice\n\n## Details\n- Selected Redis Streams for consumer groups.\n",
+                summary="Selected Redis Streams over RabbitMQ.",
+            )
+            for idx in range(5):
+                extra = " mentioning singleflight" if idx < 2 else ""
+                init_cam.create_note(
+                    vault,
+                    note_id=f"con-broad-{idx}",
+                    title=f"Broad Note {idx}",
+                    project="global",
+                    tags=["common-tag", "security"],
+                    body_text=f"# Broad Note {idx}\n\n## Details\n- Generic rule {idx}{extra}.\n",
+                    summary=f"Generic note {idx}.",
+                )
+
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+            # 1. Bilingual Polish alias with diacritics finds the exact note at rank 1
+            pl_hits = cam_recall.recall(vault, query="uwierzytelnianie", limit=6, use_qmd=False)
+            self.assertEqual(pl_hits[0][0].note_id, "arch-oauth-flow")
+            pl_bug = cam_recall.recall(vault, query="błąd pamięci", limit=6, use_qmd=False)
+            self.assertEqual(pl_bug[0][0].note_id, "bug-cache-stampede")
+
+            # 2. ## Details IS scored; ## Links and ## History are NOT scored
+            details_hits = cam_recall.recall(vault, query="PKCE handshake", limit=6, use_qmd=False)
+            self.assertEqual(details_hits[0][0].note_id, "arch-oauth-flow")
+            history_hits = cam_recall.recall(vault, query="kerberos", limit=6, use_qmd=False)
+            self.assertEqual(history_hits, [])
+            links_only_hits = cam_recall.recall(vault, query="stampede", limit=6, use_qmd=False)
+            self.assertEqual(links_only_hits[0][0].note_id, "bug-cache-stampede")
+
+            # 3. Title/body match beats ubiquitous tag-only matches
+            spec_hits = cam_recall.recall(
+                vault, query="common-tag thundering herd", limit=6, use_qmd=False
+            )
+            self.assertEqual(spec_hits[0][0].note_id, "bug-cache-stampede")
+
+            # 4. 1-hop expansion MUST respect --prefix filter (no cross-prefix leak)
+            pref_hits = cam_recall.recall(
+                vault, query="Redis Streams", prefix="dec", limit=6, use_qmd=False
+            )
+            self.assertEqual([d.note_id for d, _ in pref_hits], ["dec-queue-engine"])
+
+            # 5. Bounded 1-hop: 3 primary hits (< limit=6) must NOT pad slots 4..6 with 1-hop neighbors
+            multi_hits = cam_recall.recall(vault, query="singleflight", limit=6, use_qmd=False)
+            multi_ids = [d.note_id for d, _ in multi_hits]
+            self.assertEqual(len(multi_ids), 3)
+            self.assertIn("bug-cache-stampede", multi_ids)
+            self.assertNotIn("arch-oauth-flow", multi_ids)
+            self.assertNotIn("dec-queue-engine", multi_ids)
+
+    def test_recall_eval_benchmark_cli_and_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            notes_spec = [
+                ("arch-event-bus", "Event Bus Topology", "core", ["broker", "pubsub"], ["messaging"], "Async fanout broker."),
+                ("dec-sqlite-wal", "SQLite WAL Mode", "storage", ["write ahead log"], ["sqlite", "db"], "Enables WAL for concurrent readers."),
+                ("con-error-codes", "Typed Error Codes", "global", ["kody błędów"], ["errors"], "Return structured error enums."),
+                ("bug-utf8-bom", "UTF-8 BOM Parser Crash", "cli", ["bom bug"], ["encoding"], "Strip UTF-8 BOM before JSON parse."),
+                ("dom-invoice-tax", "VAT Tax Rounding", "billing", ["zaokrąglanie vat"], ["tax"], "Round VAT half-up per line item."),
+                ("con-ci-lint", "CI Lint Standard", "global", [], ["ci"], "Run ruff and unittest on every PR."),
+            ]
+            for nid, title, proj, aliases, tags, summ in notes_spec:
+                init_cam.create_note(
+                    vault,
+                    note_id=nid,
+                    title=title,
+                    project=proj,
+                    aliases=aliases,
+                    tags=tags,
+                    summary=summ,
+                )
+
+            cases = [
+                {"query": "pubsub broker", "expected": "arch-event-bus"},
+                {"query": "write ahead log concurrent readers", "expected": ["dec-sqlite-wal"]},
+                {"query": "kody błędów", "expected": "con-error-codes"},
+                {"query": "UTF-8 BOM JSON parse", "expected": "bug-utf8-bom"},
+                {"query": "zaokrąglanie vat", "expected": "dom-invoice-tax", "project": "billing"},
+                {"query": "unittest ruff PR", "expected": "con-ci-lint"},
+            ]
+            report = cam_recall.evaluate_recall(vault, cases, use_qmd=False)
+            self.assertEqual(report["total"], 6)
+            self.assertEqual(report["hit_at_1"], 6)
+            self.assertEqual(report["hit_at_3"], 6)
+            self.assertEqual(report["misses"], [])
+
+            eval_json = Path(tmp) / "eval.json"
+            eval_json.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "cam_recall.py"),
+                    "--vault",
+                    str(vault),
+                    "--no-qmd",
+                    "--eval",
+                    str(eval_json),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            self.assertIn("hit@1=6/6 (100.0%)", proc.stdout)
+            self.assertIn("hit@3=6/6 (100.0%)", proc.stdout)
+
 
 class TestCamMcpServer(unittest.TestCase):
     def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
             env = dict(os.environ)
             env["CAM_VAULT"] = str(vault)
+            env["CAM_STATE_DIR"] = str(state)
             env["CAM_QMD_URL"] = "http://127.0.0.1:1/mcp"  # offline port -> instant local BM25F fallback
 
             messages = [
@@ -595,6 +930,70 @@ class TestCamMcpServer(unittest.TestCase):
 
             # Resulting vault satisfies every CAM invariant
             self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_cam_save_normalizes_tags_links_and_drops_missing_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="arch-core-bus",
+                title="Core Bus",
+                tags=["#Core_Arch", "Core Arch", "BUS"],
+                summary="Existing target note.",
+            )
+
+            old_vault = os.environ.get("CAM_VAULT")
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                res = cam_mcp.call_tool(
+                    "cam_save",
+                    {
+                        "note_id": "dec-retry-worker",
+                        "summary": "Worker retries failed messages.",
+                        "tags": ["Worker_Queue", "#worker queue", "HTTP"],
+                        "aliases": ["ponawianie", "Retry Worker"],
+                        "links": [
+                            "[[arch-core-bus|Core Bus]]",
+                            "arch-hallucinated-note",
+                            "dec-retry-worker",
+                        ],
+                        "body": (
+                            "# Retry Worker\n\n"
+                            "- Uses [[arch-core-bus]] and mentions [[dec-not-created-yet]].\n"
+                        ),
+                    },
+                )
+                self.assertFalse(res["isError"])
+                reply = res["content"][0]["text"]
+                self.assertIn("dropped missing links: arch-hallucinated-note", reply)
+                self.assertIn("unresolved inline wikilinks: [[dec-not-created-yet]]", reply)
+
+                saved_txt = (vault / "dec-retry-worker.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [worker-queue, http]", saved_txt)
+                self.assertIn("links: [arch-core-bus]", saved_txt)
+                self.assertNotIn("arch-hallucinated-note", saved_txt)
+                self.assertIn("aliases: [ponawianie, Retry Worker]", saved_txt)
+
+                core_txt = (vault / "arch-core-bus.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [core-arch, bus]", core_txt)
+
+                # Frontmatter links validate cleanly (ignoring the explicit dangling inline link)
+                errors = validate_cam.validate_vault(vault)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("broken inline wikilink [[dec-not-created-yet]]", errors[0])
+            finally:
+                if old_vault is None:
+                    os.environ.pop("CAM_VAULT", None)
+                else:
+                    os.environ["CAM_VAULT"] = old_vault
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
 
 
 class TestDualAgentHooks(unittest.TestCase):
@@ -831,6 +1230,148 @@ class TestDualAgentHooks(unittest.TestCase):
                 else:
                     os.environ["CAM_STATE_DIR"] = old
 
+    def test_stop_hook_cooldown_thresholds_unique_paths_and_save_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / "global-cam"
+            repo = Path(tmp) / "app"
+            state = Path(tmp) / "state"
+            (repo / "pkg_a").mkdir(parents=True)
+            (repo / "pkg_b").mkdir(parents=True)
+            init_cam.init_vault(vault, git_init=False)
+
+            saved_env = {
+                k: os.environ.get(k)
+                for k in (
+                    "CAM_VAULT",
+                    "CAM_STATE_DIR",
+                    "CAM_STOP_COOLDOWN_SEC",
+                    "CAM_STOP_MIN_FILES",
+                    "CAM_STOP_MIN_MINUTES",
+                )
+            }
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            os.environ.pop("CAM_STOP_MIN_FILES", None)
+            os.environ.pop("CAM_STOP_MIN_MINUTES", None)
+            os.environ.pop("CAM_STOP_COOLDOWN_SEC", None)
+            try:
+                # 1. Spontaneous save before any Stop prompt increments saves_spontaneous
+                cam_mcp.record_memory_write()
+                stats = json.loads((state / "hook_stats.json").read_text(encoding="utf-8"))
+                self.assertEqual(stats["saves_spontaneous"], 1)
+                self.assertEqual(stats["saves_after_stop_prompt"], 0)
+                self.assertEqual(stats["stop_prompts"], 0)
+
+                # 2. First edit triggers concise Stop prompt; immediate follow-up edit suppressed by cooldown
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "cool-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "mod.py")},
+                    }
+                )
+                stop1 = self._run_hook({"hook_event_name": "Stop", "session_id": "cool-1", "cwd": str(repo)})
+                assert stop1 is not None
+                self.assertIn("root cause", stop1["reason"])
+                self.assertIn("never a progress report", stop1["reason"])
+
+                # Save right after Stop prompt increments saves_after_stop_prompt
+                cam_mcp.record_memory_write()
+                stats2 = json.loads((state / "hook_stats.json").read_text(encoding="utf-8"))
+                self.assertEqual(stats2["stop_prompts"], 1)
+                self.assertEqual(stats2["saves_after_stop_prompt"], 1)
+
+                # Another edit in same session during 600s cooldown is silenced
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "cool-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_b" / "mod.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "cool-1", "cwd": str(repo)})
+                )
+
+                # 3. CAM_STOP_MIN_FILES=2 accumulates across turns & counts distinct full paths with same basename
+                os.environ["CAM_STOP_MIN_FILES"] = "2"
+                os.environ["CAM_STOP_COOLDOWN_SEC"] = "0"
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "thresh-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "__init__.py")},
+                    }
+                )
+                # Below threshold -> silent, dirty marker preserved
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "thresh-1", "cwd": str(repo)})
+                )
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "thresh-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_b" / "__init__.py")},
+                    }
+                )
+                stop_thresh = self._run_hook(
+                    {"hook_event_name": "Stop", "session_id": "thresh-1", "cwd": str(repo)}
+                )
+                assert stop_thresh is not None
+                self.assertEqual(stop_thresh["decision"], "block")
+
+                # 4. CAM_STOP_MIN_MINUTES=5 (with MIN_FILES unset) gates by elapsed time
+                os.environ.pop("CAM_STOP_MIN_FILES", None)
+                os.environ["CAM_STOP_MIN_MINUTES"] = "5"
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "time-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "slow.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "time-1", "cwd": str(repo)})
+                )
+                with mock.patch("time.time", return_value=time.time() + 360.0):
+                    stop_time = self._run_hook(
+                        {"hook_event_name": "Stop", "session_id": "time-1", "cwd": str(repo)}
+                    )
+                assert stop_time is not None
+                self.assertEqual(stop_time["decision"], "block")
+
+                # 5. CAM_STOP_MIN_FILES=0 disables Stop checkpoint
+                os.environ["CAM_STOP_MIN_FILES"] = "0"
+                os.environ.pop("CAM_STOP_MIN_MINUTES", None)
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "off-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "off.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "off-1", "cwd": str(repo)})
+                )
+            finally:
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
 
 class TestInstallCam(unittest.TestCase):
     def test_global_install_creates_global_vault_bundles_mcp_and_safe_uninstall(self) -> None:
@@ -982,7 +1523,12 @@ class TestCamUiNavigatorService(unittest.TestCase):
                     "updatePackLabels",
                     "d3.pack",
                     "buildAlluvialTagFlow",
+                    "ALLUVIAL_MAX_NOTES",
+                    "truncWithCount",
                     "buildAdjacencyMatrix",
+                    "MATRIX_MAX_TAG_FREQ",
+                    "sharedIdf",
+                    "bundleFontPx",
                     "filterSection",
                     "leftSelectedTags",
                     "rightFilterStrip",
@@ -1027,6 +1573,137 @@ class TestCamUiNavigatorService(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_ui_stop_verifies_health_service_and_pid_before_kill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            init_cam.init_vault(vault, git_init=False)
+
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                sf = cam_ui._service_file()
+                sf.parent.mkdir(parents=True, exist_ok=True)
+
+                # 1. Non-CAM service on /api/health must NOT trigger os.kill
+                class OtherHealthHandler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self) -> None:  # noqa: N802
+                        body = json.dumps({"ok": True, "service": "other-app", "pid": 99999}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                        pass
+
+                other_srv = http.server.HTTPServer(("127.0.0.1", 0), OtherHealthHandler)
+                other_port = other_srv.server_address[1]
+                other_thr = threading.Thread(target=other_srv.serve_forever, daemon=True)
+                other_thr.start()
+                try:
+                    sf.write_text(
+                        json.dumps({"pid": 99999, "host": "127.0.0.1", "port": other_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_not_called()
+                    self.assertFalse(sf.exists())
+                finally:
+                    other_srv.shutdown()
+                    other_srv.server_close()
+
+                # 2. Live cam-ui with mismatched PID must NOT trigger os.kill
+                cam_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cam_ui.make_handler(vault))
+                cam_port = cam_srv.server_address[1]
+                cam_thr = threading.Thread(target=cam_srv.serve_forever, daemon=True)
+                cam_thr.start()
+                try:
+                    wrong_pid = os.getpid() + 12345
+                    sf.write_text(
+                        json.dumps({"pid": wrong_pid, "host": "127.0.0.1", "port": cam_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_not_called()
+                    self.assertFalse(sf.exists())
+
+                    # 3. Live cam-ui with matching PID sends SIGTERM and clears state file
+                    sf.write_text(
+                        json.dumps({"pid": os.getpid(), "host": "127.0.0.1", "port": cam_port}),
+                        encoding="utf-8",
+                    )
+                    with mock.patch("os.kill") as m_kill:
+                        self.assertEqual(cam_ui.cmd_stop(), 0)
+                        m_kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+                    self.assertFalse(sf.exists())
+                finally:
+                    cam_srv.shutdown()
+                    cam_srv.server_close()
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
+    def test_ui_parse_cache_reuses_unchanged_notes_and_invalidates_on_edit_or_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+            p1 = init_cam.create_note(
+                vault,
+                note_id="arch-cache-one",
+                title="Cache One",
+                tags=["cache"],
+                summary="First note.",
+            )
+            p2 = init_cam.create_note(
+                vault,
+                note_id="con-cache-two",
+                title="Cache Two",
+                tags=["cache"],
+                links=["arch-cache-one"],
+                summary="Second note.",
+            )
+
+            with mock.patch(
+                "cam_ui._parse_single_note_file", wraps=cam_ui._parse_single_note_file
+            ) as spy:
+                notes1, links1 = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertEqual(len(notes1), 2)
+                self.assertEqual(len(links1), 1)
+                self.assertTrue(notes1["arch-cache-one"]["indexed"])
+
+                # Second call without changes hits cache (0 re-parses)
+                notes2, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertEqual(notes2["arch-cache-one"]["in_degree"], 1)
+
+                # Mutating INDEX.md updates `indexed` without re-parsing note files
+                (vault / "INDEX.md").write_text("# Empty Index\n", encoding="utf-8")
+                notes3, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 2)
+                self.assertFalse(notes3["arch-cache-one"]["indexed"])
+
+                # Editing one note re-parses only that file
+                p1.write_text(
+                    p1.read_text(encoding="utf-8") + "\n- Extra updated line to change size.\n",
+                    encoding="utf-8",
+                )
+                notes4, _ = cam_ui._parse_note_edges(vault)
+                self.assertEqual(spy.call_count, 3)
+                self.assertGreater(notes4["arch-cache-one"]["lines"], notes1["arch-cache-one"]["lines"])
+
+                # Deleting a note prunes it cleanly
+                p2.unlink()
+                notes5, links5 = cam_ui._parse_note_edges(vault)
+                self.assertEqual(list(notes5.keys()), ["arch-cache-one"])
+                self.assertEqual(links5, [])
 
 
 if __name__ == "__main__":

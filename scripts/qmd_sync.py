@@ -113,8 +113,18 @@ def cmd_sync(
     return 0
 
 
+def _clear_offline_cache_best_effort() -> None:
+    try:
+        import cam_recall  # noqa: PLC0415
+
+        cam_recall.clear_qmd_offline_cache()
+    except Exception:
+        pass
+
+
 def cmd_serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, daemon: bool = False) -> int:
     if is_port_open(host, port):
+        _clear_offline_cache_best_effort()
         print(f"[cam:qmd] MCP HTTP server already listening at http://localhost:{port}/mcp")
         return 0
 
@@ -141,12 +151,14 @@ def cmd_serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, daemon: bool =
         else:
             kwargs["start_new_session"] = True
         proc = subprocess.Popen(cmd, **kwargs)
+        _clear_offline_cache_best_effort()
         print(
             f"[cam:qmd] started background QMD MCP HTTP server (PID {proc.pid}) "
             f"at http://localhost:{port}/mcp"
         )
         return 0
 
+    _clear_offline_cache_best_effort()
     print(f"[cam:qmd] starting foreground QMD MCP HTTP server at http://localhost:{port}/mcp")
     return subprocess.run(cmd, check=False).returncode
 

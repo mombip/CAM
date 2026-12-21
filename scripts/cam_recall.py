@@ -17,9 +17,11 @@ import argparse
 import http.client
 import json
 import math
+import os
 import re
 import socket
 import sys
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,14 +47,19 @@ WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)(?:[|#][^\]]*)?\]\]")
 NOTE_ID_RE = re.compile(r"\b((?:arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*)\b")
 VALID_PREFIXES = ("arch", "dec", "con", "bug", "dom")
 
-W_STRONG = 3.0  # id, tags, source_files, project
-W_TITLE = 2.0  # H1 / summary line
-W_BODY = 1.0
+W_NAME = 3.0  # note_id, aliases
+W_TITLE = 2.0  # H1 heading
+W_META = 1.5  # source_files, project
+W_BODY = 1.0  # body prose (excluding ## Links / ## History)
+W_TAGS = 0.6  # YAML frontmatter tags (kept lower so broad tags don't dominate)
+NON_SCORED_HEADINGS = frozenset({"links", "history"})
 K1 = 1.2
 B = 0.75
 DISTINCT_BONUS = 1.0
 PROJECT_BOOST = 0.75
 SUMMARY_CHARS = 110
+QMD_CONNECT_TIMEOUT = 0.15
+DEFAULT_QMD_OFFLINE_TTL = 60.0
 
 
 @dataclass
@@ -62,12 +69,17 @@ class NoteDoc:
     prefix: str
     project: str
     tags: list[str]
+    aliases: list[str]
     links: set[str]
+    fm_links: set[str]
+    inline_links: set[str]
     source_files: list[str]
     updated: str
     title: str
     summary: str
-    strong_text: str
+    name_text: str
+    meta_text: str
+    tags_text: str
     body_text: str
     score: float = 0.0
     matched_terms: list[str] = field(default_factory=list)
@@ -155,6 +167,25 @@ def _clean_link_id(raw: str) -> str:
     return s.split("|", 1)[0].split("#", 1)[0].strip()
 
 
+def _strip_non_scored_sections(body: str) -> str:
+    """Exclude `## Links` and `## History` from BM25F scoring while keeping `## Details`."""
+    out: list[str] = []
+    skip = False
+    for line in body.splitlines():
+        m = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+        if m:
+            level = len(m.group(1))
+            heading = m.group(2).strip().lower()
+            if level == 2 and heading in NON_SCORED_HEADINGS:
+                skip = True
+                continue
+            if level <= 2:
+                skip = False
+        if not skip:
+            out.append(line)
+    return "\n".join(out)
+
+
 def load_notes(cam_dir: Path) -> list[NoteDoc]:
     if not cam_dir.is_dir():
         return []
@@ -168,14 +199,21 @@ def load_notes(cam_dir: Path) -> list[NoteDoc]:
         prefix = note_id.split("-", 1)[0] if "-" in note_id else "note"
         project = str(meta.get("project") or "global").strip() or "global"
         tags = _as_list(meta.get("tags"))
+        aliases = _as_list(meta.get("aliases"))
         sources = _as_list(meta.get("source_files"))
-        fm_links = {_clean_link_id(x) for x in _as_list(meta.get("links")) if _clean_link_id(x)}
+        ignored = {note_id, "note-id", "related-note-id"}
+        fm_links = (
+            {_clean_link_id(x) for x in _as_list(meta.get("links")) if _clean_link_id(x)} - ignored
+        )
         stripped_body = CODE_SPAN_RE.sub(" ", body)
-        inline_links = set(WIKILINK_RE.findall(stripped_body))
-        links = (fm_links | inline_links) - {note_id, "note-id", "related-note-id"}
+        inline_links = set(WIKILINK_RE.findall(stripped_body)) - ignored
+        links = fm_links | inline_links
         updated = str(meta.get("updated") or "")
         title, summary = _extract_title_and_summary(body, note_id)
-        strong_text = " ".join([note_id, project, *tags, *sources]).lower()
+        name_text = " ".join([note_id, *aliases]).lower()
+        meta_text = " ".join([project, *sources]).lower()
+        tags_text = " ".join(tags).lower()
+        scored_body = _strip_non_scored_sections(body).lower()
         docs.append(
             NoteDoc(
                 note_id=note_id,
@@ -183,13 +221,18 @@ def load_notes(cam_dir: Path) -> list[NoteDoc]:
                 prefix=prefix,
                 project=project,
                 tags=[t.lower() for t in tags],
+                aliases=aliases,
                 links=links,
+                fm_links=fm_links,
+                inline_links=inline_links,
                 source_files=sources,
                 updated=updated,
                 title=title,
                 summary=summary,
-                strong_text=strong_text,
-                body_text=body.lower(),
+                name_text=name_text,
+                meta_text=meta_text,
+                tags_text=tags_text,
+                body_text=scored_body,
             )
         )
     return docs
@@ -215,7 +258,7 @@ def _term_pattern(term: str) -> re.Pattern[str]:
     else:
         parts = re.split(r"[\s_-]+", low)
         core = r"[\s_-]+".join(map(re.escape, parts))
-    return re.compile(rf"(?<![a-z0-9]){core}(?![a-z0-9])")
+    return re.compile(rf"(?<![^\W_]){core}(?![^\W_])")
 
 
 def _parse_mcp_http_body(raw: str) -> dict[str, Any] | None:
@@ -244,6 +287,81 @@ def _parse_mcp_http_body(raw: str) -> dict[str, Any] | None:
     return last
 
 
+def _qmd_offline_ttl() -> float:
+    raw = os.environ.get("CAM_QMD_OFFLINE_TTL")
+    if raw is None or not raw.strip():
+        return DEFAULT_QMD_OFFLINE_TTL
+    try:
+        return max(0.0, float(raw.strip()))
+    except ValueError:
+        return DEFAULT_QMD_OFFLINE_TTL
+
+
+def _qmd_offline_cache_path() -> Path:
+    return cam_paths.state_dir() / "qmd_offline.json"
+
+
+def _is_qmd_cached_offline(url: str) -> bool:
+    if _qmd_offline_ttl() <= 0.0:
+        return False
+    cpath = _qmd_offline_cache_path()
+    try:
+        data = json.loads(cpath.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        down_until = float(data.get(url) or 0.0)
+        return down_until > time.time()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _mark_qmd_offline(url: str) -> None:
+    ttl = _qmd_offline_ttl()
+    if ttl <= 0.0:
+        return
+    cpath = _qmd_offline_cache_path()
+    now = time.time()
+    data: dict[str, float] = {}
+    try:
+        raw = json.loads(cpath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                try:
+                    ts = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if ts > now:
+                    data[str(k)] = ts
+    except (OSError, ValueError):
+        data = {}
+    data[url] = now + ttl
+    try:
+        cpath.parent.mkdir(parents=True, exist_ok=True)
+        cpath.write_text(json.dumps(data) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_qmd_offline_cache(url: str | None = None) -> None:
+    """Clear cached offline status for one QMD URL (or all URLs when `url is None`)."""
+    cpath = _qmd_offline_cache_path()
+    try:
+        if not cpath.is_file():
+            return
+        if url is None:
+            cpath.unlink()
+            return
+        raw = json.loads(cpath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and url in raw:
+            raw.pop(url, None)
+            if raw:
+                cpath.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+            else:
+                cpath.unlink()
+    except (OSError, ValueError):
+        pass
+
+
 def query_qmd_http(
     query: str,
     qmd_endpoint: str | None = None,
@@ -259,6 +377,8 @@ def query_qmd_http(
     if not query.strip():
         return []
     url = cam_paths.qmd_url(qmd_endpoint)
+    if _is_qmd_cached_offline(url):
+        return []
     coll = cam_paths.qmd_collection(collection)
 
     parsed = urllib.parse.urlparse(url)
@@ -268,11 +388,12 @@ def query_qmd_http(
     if parsed.query:
         path = f"{path}?{parsed.query}"
 
-    # Fast TCP pre-check so offline QMD costs < 20ms on localhost
+    # Fast TCP pre-check (150ms cap) + 60s negative cache when QMD is offline
     try:
-        with socket.create_connection((host, port), timeout=min(timeout, 0.25)):
+        with socket.create_connection((host, port), timeout=min(timeout, QMD_CONNECT_TIMEOUT)):
             pass
     except OSError:
+        _mark_qmd_offline(url)
         return []
 
     headers = {
@@ -326,6 +447,7 @@ def query_qmd_http(
             session_id=sid,
         )
     except (OSError, http.client.HTTPException, ValueError):
+        _mark_qmd_offline(url)
         return []
 
     if not res:
@@ -399,7 +521,11 @@ def recall(
         df = sum(
             1
             for d in candidates
-            if pat.search(d.strong_text) or pat.search(d.title.lower()) or pat.search(d.body_text)
+            if pat.search(d.name_text)
+            or pat.search(d.title.lower())
+            or pat.search(d.meta_text)
+            or pat.search(d.tags_text)
+            or pat.search(d.body_text)
         )
         dfs.append(df)
 
@@ -408,25 +534,36 @@ def recall(
         doc_len = max(len(d.body_text.split()), 1)
         norm = 1.0 - B + B * (doc_len / avg_len)
         total = 0.0
+        distinct_total = 0.0
         matched: list[str] = []
         title_low = d.title.lower()
 
         for (term, pat), df in zip(patterns, dfs):
             if df == 0:
                 continue
-            c_strong = len(pat.findall(d.strong_text))
+            c_name = len(pat.findall(d.name_text))
             c_title = len(pat.findall(title_low))
+            c_meta = len(pat.findall(d.meta_text))
+            c_tags = len(pat.findall(d.tags_text))
             c_body = len(pat.findall(d.body_text))
-            tf = W_STRONG * c_strong + W_TITLE * c_title + W_BODY * (c_body / norm)
+            tf = (
+                W_NAME * c_name
+                + W_TITLE * c_title
+                + W_META * c_meta
+                + W_TAGS * c_tags
+                + W_BODY * (c_body / norm)
+            )
             if tf <= 0:
                 continue
             idf = math.log((n_docs - df + 0.5) / (df + 0.5) + 1.0) + 0.25
             total += idf * ((tf * (K1 + 1.0)) / (tf + K1))
+            if not (n_docs >= 6 and df > 0.5 * n_docs):
+                distinct_total += DISTINCT_BONUS * min(1.0, idf / 1.5)
             matched.append(term)
 
         if matched:
             bonus = PROJECT_BOOST if active_project and d.project.lower() == active_project else 0.0
-            score_val = total + DISTINCT_BONUS * len(matched) + bonus
+            score_val = total + distinct_total + bonus
             d.score = score_val
             d.matched_terms = matched
             scored_map[d.note_id] = (d, score_val, matched)
@@ -462,30 +599,96 @@ def recall(
     ]
     picked_ids = {d.note_id for d, _ in results}
 
-    # 1-hop wikilink expansion (outbound & inbound backlinks) across the shared vault
-    if limit is not None and len(results) < limit and primary:
-        inbound: dict[str, list[str]] = {}
+    # Bounded, filter-respecting 1-hop wikilink expansion (only when <= 2 direct hits)
+    if limit is not None and len(results) < limit and 1 <= len(primary) <= 2:
+        inbound_fm: dict[str, list[str]] = {}
+        inbound_inline: dict[str, list[str]] = {}
         for d in all_docs:
-            for target_id in d.links:
-                inbound.setdefault(target_id, []).append(d.note_id)
+            for target_id in d.fm_links:
+                inbound_fm.setdefault(target_id, []).append(d.note_id)
+            for target_id in d.inline_links - d.fm_links:
+                inbound_inline.setdefault(target_id, []).append(d.note_id)
 
         for hit, _, _ in primary:
             if len(results) >= limit:
                 break
-            for neighbor_id in sorted(hit.links):
+            outbound_ordered = [*sorted(hit.fm_links), *sorted(hit.inline_links - hit.fm_links)]
+            for neighbor_id in outbound_ordered:
                 if len(results) >= limit:
                     break
-                if neighbor_id in by_id and neighbor_id not in picked_ids:
+                if neighbor_id in candidate_ids and neighbor_id not in picked_ids:
                     picked_ids.add(neighbor_id)
                     results.append((by_id[neighbor_id], f"linked from [[{hit.note_id}]]"))
-            for back_id in sorted(inbound.get(hit.note_id, [])):
+            inbound_ordered = [
+                *sorted(inbound_fm.get(hit.note_id, [])),
+                *sorted(inbound_inline.get(hit.note_id, [])),
+            ]
+            for back_id in inbound_ordered:
                 if len(results) >= limit:
                     break
-                if back_id in by_id and back_id not in picked_ids:
+                if back_id in candidate_ids and back_id not in picked_ids:
                     picked_ids.add(back_id)
                     results.append((by_id[back_id], f"links to [[{hit.note_id}]]"))
 
     return results
+
+
+def evaluate_recall(
+    cam_dir: Path,
+    cases: list[dict[str, Any]],
+    use_qmd: bool = False,
+    limit: int = 6,
+    qmd_endpoint: str | None = None,
+) -> dict[str, Any]:
+    """Evaluate hit@1, hit@3, and MRR against a list of `{query, expected, ...}` test cases."""
+    total = 0
+    hit1 = 0
+    hit3 = 0
+    mrr_sum = 0.0
+    misses: list[dict[str, Any]] = []
+
+    for case in cases:
+        query = str(case.get("query") or "")
+        raw_exp = case.get("expected")
+        if isinstance(raw_exp, str):
+            expected = [raw_exp]
+        elif isinstance(raw_exp, list):
+            expected = [str(x) for x in raw_exp if str(x).strip()]
+        else:
+            expected = []
+        if not expected:
+            continue
+        total += 1
+        hits = recall(
+            cam_dir=cam_dir,
+            query=query,
+            terms=[str(x) for x in (case.get("terms") or []) if str(x).strip()] or None,
+            tags=[str(x) for x in (case.get("tags") or []) if str(x).strip()] or None,
+            prefix=str(case["prefix"]) if case.get("prefix") else None,
+            project=str(case["project"]) if case.get("project") else None,
+            limit=limit,
+            use_qmd=use_qmd,
+            qmd_endpoint=qmd_endpoint,
+        )
+        got_ids = [d.note_id for d, _ in hits]
+        exp_set = set(expected)
+        first_rank = next((idx + 1 for idx, nid in enumerate(got_ids) if nid in exp_set), None)
+        if first_rank is not None:
+            mrr_sum += 1.0 / first_rank
+            if first_rank == 1:
+                hit1 += 1
+            if first_rank <= 3:
+                hit3 += 1
+        if first_rank is None or first_rank > 3:
+            misses.append({"query": query, "expected": expected, "got": got_ids[:3]})
+
+    return {
+        "total": total,
+        "hit_at_1": hit1,
+        "hit_at_3": hit3,
+        "mrr": round(mrr_sum / total, 4) if total else 0.0,
+        "misses": misses,
+    }
 
 
 def format_results(hits: list[tuple[NoteDoc, str]]) -> str:
@@ -523,12 +726,47 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-qmd", action="store_true", help="Skip querying QMD HTTP MCP.")
     parser.add_argument("--limit", type=int, default=6, help="Max results (default: 6).")
     parser.add_argument("--all", action="store_true", help="Return all matches without line cap.")
+    parser.add_argument(
+        "--eval",
+        dest="eval_file",
+        metavar="JSON",
+        help="Evaluate hit@1 and hit@3 against a JSON file of {query, expected} benchmark cases.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     cam_dir = cam_paths.resolve_vault_arg(args.vault)
+    if args.eval_file:
+        eval_path = Path(args.eval_file).expanduser()
+        try:
+            raw = json.loads(eval_path.read_text(encoding="utf-8"))
+            cases = raw.get("cases", []) if isinstance(raw, dict) else raw
+            if not isinstance(cases, list):
+                raise ValueError("expected JSON list of cases or {\"cases\": [...]}")
+        except (OSError, ValueError) as exc:
+            print(f"[cam:recall] failed to read eval file '{eval_path}': {exc}", file=sys.stderr)
+            return 1
+        report = evaluate_recall(
+            cam_dir=cam_dir,
+            cases=cases,
+            use_qmd=not args.no_qmd,
+            limit=args.limit,
+        )
+        total = report["total"]
+        p1 = (100.0 * report["hit_at_1"] / total) if total else 0.0
+        p3 = (100.0 * report["hit_at_3"] / total) if total else 0.0
+        print(
+            f"[cam:recall] eval ({total} queries): "
+            f"hit@1={report['hit_at_1']}/{total} ({p1:.1f}%) | "
+            f"hit@3={report['hit_at_3']}/{total} ({p3:.1f}%) | "
+            f"MRR={report['mrr']:.3f}"
+        )
+        for miss in report["misses"]:
+            print(f"  miss: {miss['query']!r} -> expected {miss['expected']}, got {miss['got']}")
+        return 0
+
     if not cam_dir.is_dir():
         print("no match")
         return 0

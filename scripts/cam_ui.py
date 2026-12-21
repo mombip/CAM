@@ -22,6 +22,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -48,6 +49,9 @@ DEFAULT_BASE_PORT = 8788
 CODE_SPAN_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)(?:[|#][^\]]*)?\]\]")
 PLACEHOLDER_IDS = {"note-id", "related-note-id"}
+
+_PARSE_CACHE_LOCK = threading.Lock()
+_NOTE_PARSE_CACHE: dict[str, dict[str, tuple[int, int, dict[str, Any]]]] = {}
 
 
 def _clean_link_id(raw: str) -> str:
@@ -104,6 +108,48 @@ def shutil_has_git() -> bool:
     return cam_git._git_bin() is not None
 
 
+def _parse_single_note_file(path: Path) -> dict[str, Any]:
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    meta, body = cam_recall._parse_frontmatter(raw)
+    note_id = str(meta.get("id") or path.stem).strip()
+    prefix = note_id.split("-", 1)[0] if "-" in note_id else "note"
+    project = str(meta.get("project") or "global").strip() or "global"
+    tags = tuple(t.lower() for t in cam_recall._as_list(meta.get("tags")))
+    aliases = tuple(cam_recall._as_list(meta.get("aliases")))
+    sources = tuple(cam_recall._as_list(meta.get("source_files")))
+    updated = str(meta.get("updated") or "")
+    title, summary = cam_recall._extract_title_and_summary(body, note_id)
+
+    fm_targets = frozenset(
+        {
+            _clean_link_id(x)
+            for x in cam_recall._as_list(meta.get("links"))
+            if _clean_link_id(x)
+        }
+        - PLACEHOLDER_IDS
+        - {note_id}
+    )
+
+    clean_body = CODE_SPAN_RE.sub(" ", body)
+    wiki_targets = frozenset(set(WIKILINK_RE.findall(clean_body)) - PLACEHOLDER_IDS - {note_id})
+
+    return {
+        "id": note_id,
+        "filename": path.name,
+        "title": title,
+        "summary": summary,
+        "prefix": prefix,
+        "project": project,
+        "tags": tags,
+        "aliases": aliases,
+        "source_files": sources,
+        "updated": updated,
+        "lines": len(raw.splitlines()),
+        "fm_targets": fm_targets,
+        "wiki_targets": wiki_targets,
+    }
+
+
 def _parse_note_edges(vault: Path) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
     """Parse all topic notes and extract directed edges (`frontmatter`, `wikilink`, or `both`)."""
     index_text = ""
@@ -112,49 +158,63 @@ def _parse_note_edges(vault: Path) -> tuple[dict[str, dict[str, Any]], list[dict
         index_text = index_path.read_text(encoding="utf-8", errors="replace")
 
     notes: dict[str, dict[str, Any]] = {}
-    raw_edges: dict[str, tuple[set[str], set[str]]] = {}
+    raw_edges: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
 
     if not vault.is_dir():
         return notes, []
 
-    for path in sorted(vault.glob("*.md")):
-        if path.name in ("INDEX.md", "handoff-current.md"):
+    vault_key = str(vault.resolve())
+    md_paths = [
+        p
+        for p in sorted(vault.glob("*.md"))
+        if p.name not in ("INDEX.md", "handoff-current.md")
+    ]
+    seen_names: set[str] = set()
+
+    with _PARSE_CACHE_LOCK:
+        prev_cache = dict(_NOTE_PARSE_CACHE.get(vault_key) or {})
+
+    new_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
+    for path in md_paths:
+        try:
+            st = path.stat()
+        except OSError:
             continue
-        raw = path.read_text(encoding="utf-8", errors="replace")
-        meta, body = cam_recall._parse_frontmatter(raw)
-        note_id = str(meta.get("id") or path.stem).strip()
-        prefix = note_id.split("-", 1)[0] if "-" in note_id else "note"
-        project = str(meta.get("project") or "global").strip() or "global"
-        tags = [t.lower() for t in cam_recall._as_list(meta.get("tags"))]
-        sources = cam_recall._as_list(meta.get("source_files"))
-        updated = str(meta.get("updated") or "")
-        title, summary = cam_recall._extract_title_and_summary(body, note_id)
+        fname = path.name
+        seen_names.add(fname)
+        cached = prev_cache.get(fname)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            entry = cached[2]
+        else:
+            try:
+                entry = _parse_single_note_file(path)
+            except OSError:
+                continue
+        new_cache[fname] = (st.st_mtime_ns, st.st_size, entry)
 
-        fm_targets = {
-            _clean_link_id(x)
-            for x in cam_recall._as_list(meta.get("links"))
-            if _clean_link_id(x)
-        } - PLACEHOLDER_IDS - {note_id}
-
-        clean_body = CODE_SPAN_RE.sub(" ", body)
-        wiki_targets = set(WIKILINK_RE.findall(clean_body)) - PLACEHOLDER_IDS - {note_id}
-
-        raw_edges[note_id] = (fm_targets, wiki_targets)
+        note_id = entry["id"]
+        raw_edges[note_id] = (entry["fm_targets"], entry["wiki_targets"])
         notes[note_id] = {
             "id": note_id,
-            "filename": path.name,
-            "title": title,
-            "summary": summary,
-            "prefix": prefix,
-            "project": project,
-            "tags": tags,
-            "source_files": sources,
-            "updated": updated,
-            "lines": len(raw.splitlines()),
+            "filename": entry["filename"],
+            "title": entry["title"],
+            "summary": entry["summary"],
+            "prefix": entry["prefix"],
+            "project": entry["project"],
+            "tags": list(entry["tags"]),
+            "aliases": list(entry["aliases"]),
+            "source_files": list(entry["source_files"]),
+            "updated": entry["updated"],
+            "lines": entry["lines"],
             "max_lines": 80,
             "indexed": f"[[{note_id}]]" in index_text,
             "in_degree": 0,
             "out_degree": 0,
+        }
+
+    with _PARSE_CACHE_LOCK:
+        _NOTE_PARSE_CACHE[vault_key] = {
+            k: v for k, v in new_cache.items() if k in seen_names
         }
 
     links: list[dict[str, str]] = []
@@ -276,6 +336,7 @@ def build_note_payload(vault: Path, raw_id: str) -> dict[str, Any]:
             "prefix": "core",
             "project": "vault",
             "tags": [],
+            "aliases": [],
             "source_files": [],
             "updated": "",
             "lines": len(raw.splitlines()),
@@ -333,6 +394,7 @@ def build_note_payload(vault: Path, raw_id: str) -> dict[str, Any]:
         "prefix": info.get("prefix") or note_id.split("-", 1)[0],
         "project": info.get("project") or str(meta.get("project") or "global"),
         "tags": info.get("tags") or cam_recall._as_list(meta.get("tags")),
+        "aliases": info.get("aliases") or cam_recall._as_list(meta.get("aliases")),
         "source_files": info.get("source_files") or cam_recall._as_list(meta.get("source_files")),
         "updated": info.get("updated") or str(meta.get("updated") or ""),
         "lines": len(raw.splitlines()),
@@ -546,13 +608,46 @@ def cmd_stop() -> int:
     if not info or not info.get("pid"):
         print("[cam:ui] not running")
         return 0
-    pid = int(info["pid"])
+    try:
+        pid = int(info["pid"])
+    except (TypeError, ValueError):
+        pid = -1
+    host = str(info.get("host") or "127.0.0.1")
+    port = info.get("port")
+    health = probe_ui_health(host, int(port), timeout=0.8) if port else None
+    sf = _service_file()
+
+    if not health:
+        try:
+            if sf.exists():
+                sf.unlink()
+        except OSError:
+            pass
+        print(f"[cam:ui] not running (removed stale state for pid {pid})")
+        return 0
+
+    try:
+        health_pid = int(health.get("pid"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        health_pid = -1
+
+    if pid <= 0 or health_pid != pid:
+        try:
+            if sf.exists():
+                sf.unlink()
+        except OSError:
+            pass
+        print(
+            f"[cam:ui] refused to stop pid {pid}: live service reports pid {health_pid} "
+            "(removed stale state)"
+        )
+        return 0
+
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError:
         pass
     try:
-        sf = _service_file()
         if sf.exists():
             sf.unlink()
     except OSError:

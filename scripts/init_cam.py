@@ -10,6 +10,7 @@ inside `~/.cam/` for full version history across projects.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import re
@@ -89,6 +90,12 @@ Thumbs.db
 VAULT_GITATTRIBUTES = "* text=auto\n*.md text eol=lf\n"
 
 
+def _vault_lock(cam_dir: Path):
+    if cam_git is not None and hasattr(cam_git, "vault_lock"):
+        return cam_git.vault_lock(cam_dir)
+    return contextlib.nullcontext()
+
+
 def _default_vault_path() -> Path:
     if cam_paths is not None:
         return cam_paths.vault_dir()
@@ -165,17 +172,79 @@ def init_vault(
     return cam_dir, actions
 
 
+PLACEHOLDER_LINKS = frozenset({"note-id", "related-note-id"})
+
+
+def _clean_tags(tags: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in tags or []:
+        val = str(raw).strip().lstrip("#").strip().lower()
+        val = re.sub(r"[\s_]+", "-", val)
+        val = re.sub(r"-{2,}", "-", val).strip("-")
+        if val and val not in seen:
+            seen.add(val)
+            out.append(val)
+    return out
+
+
+def _clean_link_target(raw: str) -> str:
+    s = str(raw).strip().strip("'\"")
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2].strip()
+    s = s.split("|", 1)[0].split("#", 1)[0].strip()
+    if s.endswith(".md"):
+        s = s[:-3]
+    return s
+
+
+def _clean_links(
+    links: list[str] | None,
+    note_id: str,
+    existing_ids: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    kept: list[str] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for raw in links or []:
+        target = _clean_link_target(raw)
+        if not target or target == note_id or target in PLACEHOLDER_LINKS or target in seen:
+            continue
+        seen.add(target)
+        if existing_ids is not None and target not in existing_ids:
+            dropped.append(target)
+        else:
+            kept.append(target)
+    return kept, dropped
+
+
+def _clean_aliases(aliases: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in aliases or []:
+        val = str(raw).strip().strip("'\"").replace("[", "").replace("]", "").replace(",", " ").strip()
+        val = re.sub(r"\s+", " ", val)
+        key = val.lower()
+        if val and key not in seen:
+            seen.add(key)
+            out.append(val)
+    return out
+
+
 def create_note(
     vault_path: Path | None,
     note_id: str,
     title: str | None = None,
     tags: list[str] | None = None,
+    aliases: list[str] | None = None,
     links: list[str] | None = None,
     source_files: list[str] | None = None,
     project: str = "global",
     summary: str | None = None,
     body_text: str | None = None,
     force: bool = False,
+    drop_missing_links: bool = False,
+    dropped_links_out: list[str] | None = None,
 ) -> Path:
     """Create or update an atomic `<prefix>-<slug>.md` note (<80 lines) and register in INDEX.md."""
     if not SLUG_RE.match(note_id):
@@ -193,8 +262,18 @@ def create_note(
         raise FileExistsError(f"Note already exists: {note_path} (use --force to overwrite)")
 
     today = dt.date.today().isoformat()
-    clean_tags = [t.strip() for t in (tags or []) if t.strip()]
-    clean_links = [l.strip() for l in (links or []) if l.strip()]
+    clean_tags = _clean_tags(tags)
+    clean_aliases = _clean_aliases(aliases)
+    existing_ids: set[str] | None = None
+    if drop_missing_links:
+        existing_ids = {
+            p.stem
+            for p in cam_dir.glob("*.md")
+            if p.name not in ("INDEX.md", "handoff-current.md")
+        }
+    clean_links, dropped_links = _clean_links(links, note_id=note_id, existing_ids=existing_ids)
+    if dropped_links_out is not None and dropped_links:
+        dropped_links_out.extend(dropped_links)
     clean_sources = [s.strip() for s in (source_files or []) if s.strip()]
     clean_project = (project or "global").strip() or "global"
     display_title = title or note_id.split("-", 1)[1].replace("-", " ").title()
@@ -215,17 +294,23 @@ def create_note(
             "- Add concise, high-signal facts here (keep total file strictly < 80 lines).\n"
         )
 
-    note_content = (
-        "---\n"
-        f"id: {note_id}\n"
-        f"project: {clean_project}\n"
-        f"tags: [{', '.join(clean_tags)}]\n"
-        f"links: [{', '.join(clean_links)}]\n"
-        f"source_files: [{', '.join(clean_sources)}]\n"
-        f"updated: {today}\n"
-        "---\n\n"
-        f"{rendered_body}"
+    fm_lines = [
+        "---",
+        f"id: {note_id}",
+        f"project: {clean_project}",
+    ]
+    if clean_aliases:
+        fm_lines.append(f"aliases: [{', '.join(clean_aliases)}]")
+    fm_lines.extend(
+        [
+            f"tags: [{', '.join(clean_tags)}]",
+            f"links: [{', '.join(clean_links)}]",
+            f"source_files: [{', '.join(clean_sources)}]",
+            f"updated: {today}",
+            "---",
+        ]
     )
+    note_content = "\n".join(fm_lines) + f"\n\n{rendered_body}"
 
     line_count = len(note_content.splitlines())
     if line_count >= 80:
@@ -233,14 +318,15 @@ def create_note(
             f"Note '{note_id}' has {line_count} lines (must be strictly < 80 lines; split into two linked notes)."
         )
 
-    note_path.write_text(note_content, encoding="utf-8", newline="\n")
-    _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
-    if cam_git is not None:
-        cam_git.auto_commit(
-            cam_dir,
-            f"cam: save {note_id} ({clean_project})",
-            paths=[note_path, cam_dir / "INDEX.md"],
-        )
+    with _vault_lock(cam_dir):
+        note_path.write_text(note_content, encoding="utf-8", newline="\n")
+        _upsert_index_entry(cam_dir / "INDEX.md", note_id, summary_text, clean_tags, clean_project)
+        if cam_git is not None:
+            cam_git.auto_commit(
+                cam_dir,
+                f"cam: save {note_id} ({clean_project})",
+                paths=[note_path, cam_dir / "INDEX.md"],
+            )
     return note_path
 
 
@@ -328,6 +414,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Project scope tag for --new-note (default: global).",
     )
     parser.add_argument("--tags", default="", help="Comma-separated tags for --new-note.")
+    parser.add_argument(
+        "--aliases",
+        default="",
+        help="Comma-separated synonyms or alternate-language terms for --new-note.",
+    )
     parser.add_argument("--links", default="", help="Comma-separated related note IDs for --new-note.")
     parser.add_argument(
         "--source-files", default="", help="Comma-separated source file paths for --new-note."
@@ -359,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                 note_id=args.new_note,
                 title=args.title,
                 tags=[t for t in args.tags.split(",") if t.strip()],
+                aliases=[a for a in args.aliases.split(",") if a.strip()],
                 links=[l for l in args.links.split(",") if l.strip()],
                 source_files=[s for s in args.source_files.split(",") if s.strip()],
                 project=args.project,

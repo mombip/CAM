@@ -41,6 +41,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cam_paths  # noqa: E402
 
 MAX_CONTEXT_BYTES = 8192
+DEFAULT_STOP_COOLDOWN_SEC = 600.0
 WRITE_TOOLS = frozenset(
     {"Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "edit_file"}
 )
@@ -147,6 +148,59 @@ def _dirty_path(session_id: str | None) -> Path:
     return cam_paths.state_dir() / "dirty" / f"{_safe_session_key(session_id)}.json"
 
 
+def _prompted_path(session_id: str | None) -> Path:
+    return cam_paths.state_dir() / "prompted" / f"{_safe_session_key(session_id)}.json"
+
+
+def _last_prompt_ts(session_id: str | None) -> float:
+    try:
+        data = json.loads(_prompted_path(session_id).read_text(encoding="utf-8"))
+        return float(data.get("ts") or 0.0)
+    except (OSError, ValueError, TypeError):
+        return 0.0
+
+
+def _record_prompt_ts(session_id: str | None, now: float) -> None:
+    try:
+        ppath = _prompted_path(session_id)
+        ppath.parent.mkdir(parents=True, exist_ok=True)
+        ppath.write_text(json.dumps({"ts": now}) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _stop_thresholds() -> tuple[int, float, float]:
+    """Return `(min_files, min_minutes, cooldown_sec)` parsed from environment variables."""
+    raw_files = os.environ.get("CAM_STOP_MIN_FILES")
+    raw_mins = os.environ.get("CAM_STOP_MIN_MINUTES")
+    raw_cd = os.environ.get("CAM_STOP_COOLDOWN_SEC")
+
+    min_minutes = 0.0
+    if raw_mins is not None and raw_mins.strip():
+        try:
+            min_minutes = max(0.0, float(raw_mins.strip()))
+        except ValueError:
+            min_minutes = 0.0
+
+    if raw_files is not None and raw_files.strip():
+        try:
+            min_files = max(0, int(raw_files.strip()))
+        except ValueError:
+            min_files = 1
+    else:
+        # If only CAM_STOP_MIN_MINUTES is configured, gate strictly by elapsed minutes
+        min_files = 0 if min_minutes > 0.0 else 1
+
+    cooldown_sec = DEFAULT_STOP_COOLDOWN_SEC
+    if raw_cd is not None and raw_cd.strip():
+        try:
+            cooldown_sec = max(0.0, float(raw_cd.strip()))
+        except ValueError:
+            cooldown_sec = DEFAULT_STOP_COOLDOWN_SEC
+
+    return min_files, min_minutes, cooldown_sec
+
+
 def _last_save_ts() -> float:
     try:
         data = json.loads((cam_paths.state_dir() / "last_save.json").read_text(encoding="utf-8"))
@@ -156,14 +210,16 @@ def _last_save_ts() -> float:
 
 
 def _record_memory_write_ts() -> None:
+    now = time.time()
     try:
         sdir = cam_paths.state_dir()
         sdir.mkdir(parents=True, exist_ok=True)
         (sdir / "last_save.json").write_text(
-            json.dumps({"ts": time.time()}) + "\n", encoding="utf-8"
+            json.dumps({"ts": now}) + "\n", encoding="utf-8"
         )
     except OSError:
         pass
+    cam_paths.record_hook_stat("save", now=now)
 
 
 def _extract_edited_path(args: dict[str, Any]) -> str | None:
@@ -221,14 +277,19 @@ def record_post_tool_write(
             existing = {}
 
     files: list[str] = list(existing.get("files") or [])
+    paths: list[str] = list(existing.get("paths") or [])
+    norm_path = resolved_str
+    if norm_path and norm_path not in paths and len(paths) < 24:
+        paths.append(norm_path)
     label = resolved.name or Path(raw_path).name
-    if label and label not in files and len(files) < 8:
+    if label and label not in files and len(files) < 12:
         files.append(label)
 
     payload = {
         "first_dirty_ts": float(existing.get("first_dirty_ts") or now),
         "updated_ts": now,
         "files": files,
+        "paths": paths,
     }
     try:
         dpath.parent.mkdir(parents=True, exist_ok=True)
@@ -247,7 +308,7 @@ def clear_dirty(session_id: str | None) -> None:
 
 
 def consume_stop_checkpoint(session_id: str | None, is_claude: bool) -> str | None:
-    """If project files were modified this turn without a CAM save, consume marker & return prompt."""
+    """If project files were modified without a CAM save and thresholds pass, consume marker & prompt."""
     dpath = _dirty_path(session_id)
     if not dpath.is_file():
         return None
@@ -257,31 +318,57 @@ def consume_stop_checkpoint(session_id: str | None, is_claude: bool) -> str | No
         clear_dirty(session_id)
         return None
 
-    # Always consume immediately so a continuation can NEVER loop twice on the same edits
-    clear_dirty(session_id)
-
+    now = time.time()
     first_dirty = float(data.get("first_dirty_ts") or 0.0)
     if _last_save_ts() >= first_dirty > 0.0:
         # Agent already called cam_save or cam_handoff during this turn!
+        clear_dirty(session_id)
         return None
 
+    min_files, min_minutes, cooldown_sec = _stop_thresholds()
+    if min_files <= 0 and min_minutes <= 0.0:
+        clear_dirty(session_id)
+        return None
+
+    if cooldown_sec > 0.0:
+        last_prompt = _last_prompt_ts(session_id)
+        if last_prompt > 0.0 and (now - last_prompt) < cooldown_sec:
+            clear_dirty(session_id)
+            return None
+
     files = [str(f) for f in (data.get("files") or []) if str(f).strip()]
+    paths = [str(p) for p in (data.get("paths") or []) if str(p).strip()]
+    unique_count = max(len(paths), len(files))
+    elapsed_sec = max(0.0, now - first_dirty) if first_dirty > 0.0 else 0.0
+
+    files_ok = min_files > 0 and unique_count >= min_files
+    time_ok = min_minutes > 0.0 and elapsed_sec >= (min_minutes * 60.0)
+    if not (files_ok or time_ok):
+        # Preserve dirty marker so subsequent edit turns can reach the configured threshold
+        return None
+
+    # Always consume immediately so a continuation can NEVER loop twice on the same edits
+    clear_dirty(session_id)
+    _record_prompt_ts(session_id, now)
+    cam_paths.record_hook_stat("stop_prompt", now=now)
+
     file_summary = ", ".join(files[:5]) if files else "project files"
 
     if is_claude:
         return (
-            f"CAM auto-memory checkpoint: Modified [{file_summary}] in this turn without updating "
-            "shared `~/.cam/` memory. If you discovered or decided any durable architecture, "
-            "convention, or bug fix worth sharing across sessions/projects, call the `cam_save` "
-            "MCP tool (and `cam_handoff` if wrapping up a milestone). Do NOT write to built-in "
-            "auto-memory. If the edits were trivial/routine and need no memory note, finish directly."
+            f"CAM checkpoint: edited [{file_summary}] without updating `~/.cam/`. "
+            "If you discovered a reusable fact, decision (with trade-off), or pitfall/bug "
+            "(symptom + root cause + fix), save it concisely via `cam_save` (brief bullets, "
+            "never a progress report; use `cam_handoff` only for milestone/session handoffs; "
+            "do NOT write to built-in auto-memory). If edits were routine, finish directly "
+            "without adding an explanation."
         )
     return (
-        f"CAM auto-memory checkpoint: Modified [{file_summary}] in this turn without updating "
-        "shared `~/.cam/` memory. If you discovered or decided any durable architecture, "
-        "convention, or bug fix worth sharing across sessions/projects, call `cam_save` (and "
-        "`cam_handoff` if wrapping up a milestone) via the `cam` MCP server; if the edits were "
-        "trivial/routine and need no memory note, finish without calling tools."
+        f"CAM checkpoint: edited [{file_summary}] without updating `~/.cam/`. "
+        "If you discovered a reusable fact, decision (with trade-off), or pitfall/bug "
+        "(symptom + root cause + fix), save it concisely via `cam_save` (brief bullets, "
+        "never a progress report; use `cam_handoff` only for milestone/session handoffs). "
+        "If edits were routine, finish directly without calling tools or explaining."
     )
 
 

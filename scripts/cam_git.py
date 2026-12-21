@@ -11,12 +11,17 @@ Makes `~/.cam/` first-class committable to Git:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from typing import Iterator
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -30,6 +35,105 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 VAULT_GITATTRIBUTES = "* text=auto\n*.md text eol=lf\n"
+
+_THREAD_LOCK_STATE = threading.local()
+
+
+def _lock_file_for(vault: Path) -> Path:
+    key = str(vault.expanduser().resolve())
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return cam_paths.state_dir() / "locks" / f"vault-{digest}.lock"
+
+
+@contextlib.contextmanager
+def vault_lock(vault: Path, timeout: float = 5.0) -> Iterator[bool]:
+    """Cross-platform, thread-reentrant advisory lock for vault writes and Git operations.
+
+    Uses `fcntl.flock` on POSIX and `msvcrt.locking` on Windows on a lock file in
+    `cam_paths.state_dir()` so no lock file is ever created inside `~/.cam/`.
+    Never raises on lock failure (yields False on timeout/error).
+    """
+    key = str(vault.expanduser().resolve())
+    counts: dict[str, int] = getattr(_THREAD_LOCK_STATE, "counts", None)
+    if counts is None:
+        counts = {}
+        _THREAD_LOCK_STATE.counts = counts
+
+    if counts.get(key, 0) > 0:
+        counts[key] += 1
+        try:
+            yield True
+        finally:
+            counts[key] -= 1
+            if counts[key] <= 0:
+                counts.pop(key, None)
+        return
+
+    lock_path = _lock_file_for(vault)
+    fh = None
+    acquired = False
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = lock_path.open("a+b")
+        if os.name == "nt":
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"\0")
+                fh.flush()
+            import msvcrt  # noqa: PLC0415
+
+            deadline = time.monotonic() + max(0.0, timeout)
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.02)
+        else:
+            import fcntl  # noqa: PLC0415
+
+            deadline = time.monotonic() + max(0.0, timeout)
+            while True:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.02)
+    except OSError:
+        acquired = False
+
+    if acquired:
+        counts[key] = 1
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            counts.pop(key, None)
+        if fh is not None:
+            if acquired:
+                try:
+                    if os.name == "nt":
+                        import msvcrt  # noqa: PLC0415
+
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl  # noqa: PLC0415
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                fh.close()
+            except OSError:
+                pass
 
 
 def _git_bin() -> str | None:
@@ -76,7 +180,7 @@ def ensure_git_repo(vault: Path) -> tuple[bool, str]:
             res = _run_git(vault, ["init"])
             if res.returncode != 0:
                 return False, res.stderr.strip() or "git init failed"
-            _run_git(vault, [" symbolic-ref", "HEAD", "refs/heads/main"])
+            _run_git(vault, ["symbolic-ref", "HEAD", "refs/heads/main"])
         return True, f"initialized git repository in {vault}"
     return True, f"git repository already active in {vault}"
 
@@ -101,46 +205,48 @@ def auto_commit(
     if not (vault / ".git").exists() or not _git_bin():
         return False, "not a git repo"
 
-    if paths:
-        rel_args = []
-        v_res = vault.resolve()
-        for p in paths:
-            pp = Path(p)
-            if pp.is_absolute():
-                try:
-                    rel_args.append(str(pp.resolve().relative_to(v_res)))
-                except ValueError:
-                    continue
-            else:
-                rel_args.append(str(pp))
+    with vault_lock(vault):
+        rel_args: list[str] = []
+        if paths:
+            v_res = vault.resolve()
+            for p in paths:
+                pp = Path(p)
+                if pp.is_absolute():
+                    try:
+                        rel_args.append(pp.resolve().relative_to(v_res).as_posix())
+                    except ValueError:
+                        continue
+                else:
+                    rel_args.append(pp.as_posix())
+
         if rel_args:
             _run_git(vault, ["add", "--", *rel_args])
+            status = _run_git(vault, ["status", "--porcelain", "--", *rel_args])
+            if status.returncode != 0 or not status.stdout.strip():
+                return False, "clean"
+            commit_args = ["commit", "-m", message, "--", *rel_args]
         else:
             _run_git(vault, ["add", "-A"])
-    else:
-        _run_git(vault, ["add", "-A"])
+            status = _run_git(vault, ["status", "--porcelain"])
+            if status.returncode != 0 or not status.stdout.strip():
+                return False, "clean"
+            commit_args = ["commit", "-m", message]
 
-    status = _run_git(vault, ["status", "--porcelain"])
-    if status.returncode != 0 or not status.stdout.strip():
-        return False, "clean"
-
-    commit_res = _run_git(vault, ["commit", "-m", message])
-    if commit_res.returncode != 0:
-        # Fallback when global git user.name / user.email is unconfigured (e.g. CI / fresh machine)
-        commit_res = _run_git(
-            vault,
-            [
-                "-c",
-                "user.name=CAM Memory",
-                "-c",
-                "user.email=cam@localhost",
-                "commit",
-                "-m",
-                message,
-            ],
-        )
+        commit_res = _run_git(vault, commit_args)
         if commit_res.returncode != 0:
-            return False, commit_res.stderr.strip() or "git commit failed"
+            # Fallback when global git user.name / user.email is unconfigured (e.g. CI / fresh machine)
+            commit_res = _run_git(
+                vault,
+                [
+                    "-c",
+                    "user.name=CAM Memory",
+                    "-c",
+                    "user.email=cam@localhost",
+                    *commit_args,
+                ],
+            )
+            if commit_res.returncode != 0:
+                return False, commit_res.stderr.strip() or "git commit failed"
 
     if os.environ.get("CAM_GIT_AUTOPUSH", "0").strip().lower() in ("1", "true", "yes", "on"):
         if has_origin(vault):
@@ -213,32 +319,33 @@ def cmd_remote(vault: Path, url: str) -> int:
 
 
 def cmd_sync(vault: Path, message: str = "cam: sync memory vault") -> int:
-    ensure_git_repo(vault)
-    committed, state = auto_commit(vault, message)
-    if committed:
-        print(f"[cam:git] committed pending changes ({message})")
-    else:
-        print(f"[cam:git] working tree {state}")
+    with vault_lock(vault):
+        ensure_git_repo(vault)
+        committed, state = auto_commit(vault, message)
+        if committed:
+            print(f"[cam:git] committed pending changes ({message})")
+        else:
+            print(f"[cam:git] working tree {state}")
 
-    origin = has_origin(vault)
-    if not origin:
-        print("[cam:git] no 'origin' remote configured; local commit complete.")
+        origin = has_origin(vault)
+        if not origin:
+            print("[cam:git] no 'origin' remote configured; local commit complete.")
+            return 0
+
+        branch = _run_git(vault, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip() or "main"
+        ls_rem = _run_git(vault, ["ls-remote", "--heads", "origin", branch])
+        if ls_rem.returncode == 0 and ls_rem.stdout.strip():
+            pull_res = _run_git(vault, ["pull", "--rebase", "--autostash", "origin", branch])
+            if pull_res.returncode != 0:
+                print(f"[cam:git] pull --rebase failed:\n{pull_res.stderr.strip()}", file=sys.stderr)
+                return pull_res.returncode
+
+        push_res = _run_git(vault, ["push", "-u", "origin", branch])
+        if push_res.returncode != 0:
+            print(f"[cam:git] push failed:\n{push_res.stderr.strip()}", file=sys.stderr)
+            return push_res.returncode
+        print(f"[cam:git] synced {vault} with {origin} ({branch})")
         return 0
-
-    branch = _run_git(vault, ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip() or "main"
-    ls_rem = _run_git(vault, ["ls-remote", "--heads", "origin", branch])
-    if ls_rem.returncode == 0 and ls_rem.stdout.strip():
-        pull_res = _run_git(vault, ["pull", "--rebase", "--autostash", "origin", branch])
-        if pull_res.returncode != 0:
-            print(f"[cam:git] pull --rebase failed:\n{pull_res.stderr.strip()}", file=sys.stderr)
-            return pull_res.returncode
-
-    push_res = _run_git(vault, ["push", "-u", "origin", branch])
-    if push_res.returncode != 0:
-        print(f"[cam:git] push failed:\n{push_res.stderr.strip()}", file=sys.stderr)
-        return push_res.returncode
-    print(f"[cam:git] synced {vault} with {origin} ({branch})")
-    return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
