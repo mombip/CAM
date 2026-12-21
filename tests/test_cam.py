@@ -2048,6 +2048,9 @@ class TestCamUiNavigatorService(unittest.TestCase):
                     "onFiltersChanged",
                     "toggleTagFilter",
                     "selectedTags",
+                    "moveNoteToProject",
+                    "noteProjectSelect",
+                    "wireProjectTreeDragDrop",
                 ):
                     self.assertIn(marker, html)
 
@@ -2214,6 +2217,162 @@ class TestCamUiNavigatorService(unittest.TestCase):
                 notes5, links5 = cam_ui._parse_note_edges(vault)
                 self.assertEqual(list(notes5.keys()), ["arch-cache-one"])
                 self.assertEqual(links5, [])
+
+    def test_ui_move_note_project_updates_frontmatter_index_cache_git_and_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=True)
+            subprocess.run(
+                ["git", "-C", str(vault), "config", "user.email", "test@example.com"],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(vault), "config", "user.name", "Test"],
+                check=True,
+                capture_output=True,
+            )
+            p_target = init_cam.create_note(
+                vault,
+                note_id="arch-capture-pipeline",
+                title="Capture Pipeline",
+                project="alpha01",
+                tags=["data", "api"],
+                aliases=["signal capture"],
+                summary="Audio/data capture runner.",
+            )
+            p_other = init_cam.create_note(
+                vault,
+                note_id="con-unrelated-draft",
+                title="Unrelated Draft",
+                project="global",
+                tags=["docs"],
+                summary="Manual draft.",
+            )
+            # Leave an uncommitted manual edit on p_other so scoped Git auto-commit is verified
+            p_other.write_text(
+                p_other.read_text(encoding="utf-8") + "\n- Unsaved manual Obsidian line.\n",
+                encoding="utf-8",
+            )
+
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cam_ui.make_handler(vault))
+            port = httpd.server_address[1]
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def _post(
+                    route: str,
+                    payload: dict,
+                    origin: str | None = None,
+                ) -> tuple[int, dict]:
+                    raw_body = json.dumps(payload).encode("utf-8")
+                    headers = {
+                        "Content-Type": "application/json",
+                        "Content-Length": str(len(raw_body)),
+                    }
+                    if origin is not None:
+                        headers["Origin"] = origin
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    try:
+                        conn.request("POST", route, body=raw_body, headers=headers)
+                        resp = conn.getresponse()
+                        return resp.status, json.loads(resp.read().decode("utf-8"))
+                    finally:
+                        conn.close()
+
+                # Warm parse cache before moving
+                cam_ui.build_vault_payload(vault)
+
+                # 1. Cross-origin request is rejected (403)
+                st_csrf, res_csrf = _post(
+                    "/api/note/project",
+                    {"id": "arch-capture-pipeline", "project": "bravo02"},
+                    origin="https://evil.example",
+                )
+                self.assertEqual(st_csrf, 403)
+                self.assertFalse(res_csrf["ok"])
+
+                # 2. Core files, missing notes, and invalid project names are rejected cleanly
+                st_core, _ = _post(
+                    "/api/note/project",
+                    {"id": "INDEX.md", "project": "bravo02"},
+                )
+                self.assertEqual(st_core, 400)
+                st_missing, _ = _post(
+                    "/api/note/project",
+                    {"id": "arch-does-not-exist", "project": "bravo02"},
+                )
+                self.assertEqual(st_missing, 404)
+                for bad_proj in ("", "vault", "../escape", "bad/slash", "space name"):
+                    st_bad, _ = _post(
+                        "/api/note/project",
+                        {"id": "arch-capture-pipeline", "project": bad_proj},
+                    )
+                    self.assertEqual(st_bad, 400, msg=f"Accepted invalid project {bad_proj!r}")
+
+                # 3. Move to same-byte-length project ('alpha01' -> 'bravo02') with localhost Origin
+                st_mv, res_mv = _post(
+                    "/api/note/project",
+                    {"id": "arch-capture-pipeline", "project": "bravo02"},
+                    origin=f"http://127.0.0.1:{port}",
+                )
+                self.assertEqual(st_mv, 200)
+                self.assertTrue(res_mv["ok"])
+                self.assertTrue(res_mv["changed"])
+                self.assertEqual(res_mv["old_project"], "alpha01")
+                self.assertEqual(res_mv["project"], "bravo02")
+                self.assertEqual(res_mv["note"]["project"], "bravo02")
+                self.assertEqual(res_mv["note"]["aliases"], ["signal capture"])
+
+                # Frontmatter and INDEX.md updated; parse cache invalidated immediately
+                note_txt = p_target.read_text(encoding="utf-8")
+                self.assertIn("project: bravo02\n", note_txt)
+                self.assertIn("aliases: [signal capture]\n", note_txt)
+                idx_txt = (vault / "INDEX.md").read_text(encoding="utf-8")
+                self.assertIn(
+                    "- [[arch-capture-pipeline]] — Audio/data capture runner. [data, api, bravo02]",
+                    idx_txt,
+                )
+                self.assertNotIn("alpha01", idx_txt)
+                moved_node = next(
+                    n for n in res_mv["vault"]["nodes"] if n["id"] == "arch-capture-pipeline"
+                )
+                self.assertEqual(moved_node["project"], "bravo02")
+
+                # Unrelated dirty edit on p_other was NOT swept into the Git commit
+                git_status = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                self.assertIn("con-unrelated-draft.md", git_status)
+                self.assertNotIn("arch-capture-pipeline.md", git_status)
+
+                # 4. Moving to 'global' drops trailing project badge from INDEX.md
+                st_gl, res_gl = _post(
+                    "/api/note/project",
+                    {"id": "arch-capture-pipeline", "project": "global"},
+                )
+                self.assertEqual(st_gl, 200)
+                self.assertTrue(res_gl["changed"])
+                idx_gl = (vault / "INDEX.md").read_text(encoding="utf-8")
+                self.assertIn(
+                    "- [[arch-capture-pipeline]] — Audio/data capture runner. [data, api]\n",
+                    idx_gl,
+                )
+
+                # 5. Moving to already-current project is a clean no-op
+                st_noop, res_noop = _post(
+                    "/api/note/project",
+                    {"id": "arch-capture-pipeline", "project": "global"},
+                )
+                self.assertEqual(st_noop, 200)
+                self.assertFalse(res_noop["changed"])
+                self.assertEqual(validate_cam.validate_vault(vault), [])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 class TestCamTagsTool(unittest.TestCase):

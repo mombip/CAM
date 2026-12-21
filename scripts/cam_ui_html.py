@@ -474,10 +474,50 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .reader-top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .crumb {
     font-family: var(--font-mono); font-size: 11.3px; color: var(--text-muted);
-    display: flex; align-items: center; gap: 5px; overflow: hidden; min-width: 0; flex: 1;
+    display: flex; align-items: center; gap: 5px; overflow: hidden; min-width: 0; flex: 1; flex-wrap: wrap;
   }
   .crumb b {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
+  .proj-crumb-wrap {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg-canvas); border: 1px solid var(--border-strong);
+    border-radius: 5px; padding: 1px 6px; flex-shrink: 0;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .proj-crumb-wrap:hover, .proj-crumb-wrap:focus-within {
+    border-color: var(--accent); background: var(--bg-hover);
+  }
+  .note-proj-select {
+    background: transparent; border: none; color: var(--text);
+    font-family: var(--font-mono); font-size: 11.2px; font-weight: 600;
+    padding: 1px 2px; outline: none; cursor: pointer; max-width: 155px;
+  }
+  .note-proj-select option {
+    background: var(--bg-panel); color: var(--text); font-weight: 500;
+  }
+  .new-proj-form {
+    display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  }
+  .new-proj-input {
+    width: 118px; background: var(--bg-canvas); border: 1px solid var(--accent);
+    border-radius: 4px; padding: 2px 6px; font-family: var(--font-mono);
+    font-size: 11px; color: var(--text); outline: none;
+  }
+  .proj-move-badge {
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+    padding: 1px 7px; border-radius: 999px; white-space: nowrap;
+    background: rgba(63, 185, 80, 0.16); border: 1px solid rgba(63, 185, 80, 0.5); color: #56d364;
+  }
+  .proj-move-badge.err {
+    background: rgba(248, 81, 73, 0.16); border-color: rgba(248, 81, 73, 0.5); color: #ff7b72;
+  }
+  .tree-item[draggable="true"] { cursor: grab; }
+  .tree-item.dragging { opacity: 0.45; }
+  .tree-group.proj-drop-target.drag-over > .tree-group-hdr {
+    background: rgba(88, 166, 255, 0.16);
+    border: 1px dashed var(--accent);
+    color: #ffffff;
   }
   .cat-badge {
     font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
@@ -626,6 +666,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="help-row"><b>2. Group List By (Left middle):</b> Choose how folders in the left list are organized (<i>Category</i>, <i>Project</i>, or <i>Tag</i>) without changing your filters.</div>
           <div class="help-row"><b>3. Center Diagram Controls:</b> Joined pill groups choose 1 option (e.g. <i>Cluster by</i>); <span class="kbd">☑</span> buttons toggle visual layers on/off.</div>
           <div class="help-row"><b>4. Tag Shortcuts:</b> Click any <span class="kbd">#tag</span> to add an AND filter · <span class="kbd">Alt</span>+Click for single tag · <span class="kbd">Esc</span> clears search/filters.</div>
+          <div class="help-row"><b>5. Move Note Project:</b> Use the project dropdown in the note header (or drag notes between folders when grouped by <i>Project</i>).</div>
         </div>
       </div>
     </div>
@@ -787,6 +828,10 @@ const state = {
   tagDrawerOpen: false,
   tagSearchQuery: "",
   helpOpen: false,
+  newProjectPromptOpen: false,
+  projectMoveBusy: false,
+  projectMoveStatus: null,
+  draggedNoteId: "",
   hashInitialized: false,
   searchQuery: "",
   searchHits: null,
@@ -940,9 +985,7 @@ function writeFilterHash() {
   try { window.history.replaceState(null, "", target); } catch (_) {}
 }
 
-async function reloadVault(keepSelection = true) {
-  const res = await fetch("/api/vault");
-  const data = await res.json();
+function applyVaultPayload(data) {
   state.vault = data;
   state.nodesById = {};
   state.tagLabels = new Map();
@@ -965,7 +1008,6 @@ async function reloadVault(keepSelection = true) {
     readFilterHash();
   }
 
-  // Prune any selected tags or project that no longer exist in the vault
   for (const k of Array.from(state.selectedTags)) {
     if (!state.tagLabels.has(k)) state.selectedTags.delete(k);
   }
@@ -989,6 +1031,12 @@ async function reloadVault(keepSelection = true) {
   } else {
     state.filterProject = "";
   }
+}
+
+async function reloadVault(keepSelection = true) {
+  const res = await fetch("/api/vault");
+  const data = await res.json();
+  applyVaultPayload(data);
 
   renderSubControls();
   onFiltersChanged(true);
@@ -1016,7 +1064,10 @@ document.getElementById("searchInput").addEventListener("keydown", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (state.helpOpen) {
+  if (state.newProjectPromptOpen) {
+    state.newProjectPromptOpen = false;
+    renderCurrentNote();
+  } else if (state.helpOpen) {
     state.helpOpen = false;
     syncHelpPopover();
   } else if (state.tagDrawerOpen) {
@@ -1557,9 +1608,11 @@ function renderTree() {
 
     const collapseKey = `${state.groupBy}:${isUntagged ? '__untagged__' : gKey}`;
     const isCollapsed = state.collapsedGroups.has(collapseKey);
+    const isProjGroup = state.groupBy === "project";
+    const dropAttrs = isProjGroup ? `data-drop-project="${escAttr(gKey)}"` : "";
 
-    html += `<div class="tree-group ${tagSel ? 'tag-selected' : ''} ${isCollapsed ? 'collapsed' : ''}">
-      <div class="tree-group-hdr" data-action="toggle-group" data-group-key="${escAttr(collapseKey)}">
+    html += `<div class="tree-group ${tagSel ? 'tag-selected' : ''} ${isProjGroup ? 'proj-drop-target' : ''} ${isCollapsed ? 'collapsed' : ''}" ${dropAttrs}>
+      <div class="tree-group-hdr" data-action="toggle-group" data-group-key="${escAttr(collapseKey)}" ${isProjGroup ? 'title="Drop a note here to move it into project \'' + escAttr(gKey) + '\'"' : ""}>
         <span class="tree-group-left">
           <span class="caret">▼</span>
           <span class="dot" style="${dotStyle}"></span>
@@ -1573,7 +1626,11 @@ function renderTree() {
       <div class="tree-items">
         ${items.map(n => {
           const hitWhy = state.searchHits ? state.searchHits.get(n.id) : "";
+          const dragAttrs = isProjGroup
+            ? `draggable="true" data-drag-note="${escAttr(n.id)}" data-note-project="${escAttr(n.project || 'global')}"`
+            : "";
           return `<div class="tree-item ${state.selectedId === n.id ? 'selected' : ''} ${hitWhy ? 'search-hit' : ''}"
+                       ${dragAttrs}
                        onclick="selectNote('${escAttr(n.id)}', true)">
             <div class="tree-item-main">
               <div class="tree-item-title">
@@ -3648,6 +3705,10 @@ function hideTooltip() {
 /* -------------------- CONTENT READER & MARKDOWN RENDERER -------------------- */
 
 async function selectNote(noteId, panGraph = false) {
+  if (state.selectedId !== noteId) {
+    state.newProjectPromptOpen = false;
+    state.projectMoveStatus = null;
+  }
   state.selectedId = noteId;
   renderTree();
   if (isForceLikeMode()) {
@@ -3736,17 +3797,195 @@ function renderMarkdown(md) {
   return out;
 }
 
+let projStatusTimer = null;
+
+function knownProjectNames(extraProj = "") {
+  const set = new Set(["global"]);
+  ((state.vault && state.vault.projects) || []).forEach(p => {
+    if (p && p.name && p.name.toLowerCase() !== "vault") set.add(p.name);
+  });
+  if (extraProj && extraProj.toLowerCase() !== "vault") set.add(extraProj);
+  const rest = Array.from(set).filter(x => x !== "global").sort((a, b) => a.localeCompare(b));
+  return ["global", ...rest];
+}
+
+function setProjectMoveStatus(ok, text) {
+  clearTimeout(projStatusTimer);
+  state.projectMoveStatus = text ? { ok: Boolean(ok), text: String(text) } : null;
+  if (text) {
+    projStatusTimer = setTimeout(() => {
+      state.projectMoveStatus = null;
+      if (state.currentNote) renderCurrentNote();
+    }, 2800);
+  }
+}
+
+async function moveNoteToProject(noteId, targetProject) {
+  const cleaned = String(targetProject ?? "").trim();
+  if (!noteId || !cleaned || state.projectMoveBusy) return;
+  state.projectMoveBusy = true;
+  state.newProjectPromptOpen = false;
+  try {
+    const res = await fetch("/api/note/project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: noteId, project: cleaned })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setProjectMoveStatus(false, data.error || "Failed to move project");
+      if (state.currentNote) renderCurrentNote();
+      return;
+    }
+    if (data.vault) {
+      applyVaultPayload(data.vault);
+    }
+    if (data.note && state.selectedId === data.id) {
+      state.currentNote = data.note;
+    }
+    setProjectMoveStatus(
+      true,
+      data.changed ? `✓ Moved to ${data.project}` : `Already in ${data.project}`
+    );
+    onFiltersChanged(true);
+    renderVisualization();
+    if (state.currentNote) renderCurrentNote();
+  } catch (err) {
+    setProjectMoveStatus(false, "Network error moving note");
+    if (state.currentNote) renderCurrentNote();
+  } finally {
+    state.projectMoveBusy = false;
+  }
+}
+
+function onNoteProjectSelectChange(selEl) {
+  const n = state.currentNote;
+  if (!n || !selEl) return;
+  const val = selEl.value;
+  if (val === "__new__") {
+    state.newProjectPromptOpen = true;
+    renderCurrentNote();
+    setTimeout(() => document.getElementById("newProjectInput")?.focus(), 15);
+    return;
+  }
+  if (val && val !== (n.project || "global")) {
+    moveNoteToProject(n.id, val);
+  }
+}
+
+function submitNewProjectMove() {
+  const n = state.currentNote;
+  const inp = document.getElementById("newProjectInput");
+  if (!n || !inp) return;
+  const target = inp.value.trim();
+  if (!target) {
+    inp.focus();
+    return;
+  }
+  moveNoteToProject(n.id, target);
+}
+
+function cancelNewProjectMove() {
+  state.newProjectPromptOpen = false;
+  renderCurrentNote();
+}
+
+(function wireProjectTreeDragDrop() {
+  const box = document.getElementById("treeContainer");
+  if (!box) return;
+  box.addEventListener("dragstart", (e) => {
+    const item = e.target.closest(".tree-item[data-drag-note]");
+    if (!item) return;
+    state.draggedNoteId = item.dataset.dragNote || "";
+    item.classList.add("dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", state.draggedNoteId);
+    }
+  });
+  box.addEventListener("dragend", (e) => {
+    state.draggedNoteId = "";
+    box.querySelectorAll(".dragging, .drag-over").forEach(el => {
+      el.classList.remove("dragging", "drag-over");
+    });
+  });
+  box.addEventListener("dragover", (e) => {
+    if (state.groupBy !== "project") return;
+    const grp = e.target.closest(".tree-group[data-drop-project]");
+    if (!grp) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    box.querySelectorAll(".tree-group.drag-over").forEach(el => {
+      if (el !== grp) el.classList.remove("drag-over");
+    });
+    grp.classList.add("drag-over");
+  });
+  box.addEventListener("dragleave", (e) => {
+    const grp = e.target.closest(".tree-group[data-drop-project]");
+    if (grp && !grp.contains(e.relatedTarget)) {
+      grp.classList.remove("drag-over");
+    }
+  });
+  box.addEventListener("drop", (e) => {
+    const grp = e.target.closest(".tree-group[data-drop-project]");
+    box.querySelectorAll(".drag-over").forEach(el => el.classList.remove("drag-over"));
+    if (!grp) return;
+    e.preventDefault();
+    const targetProj = grp.dataset.dropProject || "";
+    const noteId = state.draggedNoteId || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+    state.draggedNoteId = "";
+    if (!noteId || !targetProj) return;
+    const curNode = state.nodesById[noteId];
+    if (curNode && (curNode.project || "global") === targetProj) return;
+    moveNoteToProject(noteId, targetProj);
+  });
+})();
+
 function renderCurrentNote() {
   const n = state.currentNote;
   if (!n) return;
   const col = PREFIX_COLORS[n.prefix] || "#79c0ff";
+  const isCore = n.prefix === "core" || n.id === "INDEX.md" || n.id === "handoff-current.md";
+  const curProj = n.project || (isCore ? "vault" : "global");
+
+  let projControlHtml = `<span style="white-space:nowrap;">${escHtml(curProj)}</span>`;
+  if (!isCore) {
+    const pCol = projectColor(curProj);
+    if (state.newProjectPromptOpen) {
+      projControlHtml = `
+        <span class="new-proj-form">
+          <input id="newProjectInput" class="new-proj-input" type="text" maxlength="64"
+                 placeholder="new-project" aria-label="New project name"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();submitNewProjectMove();}else if(event.key==='Escape'){event.stopPropagation();cancelNewProjectMove();}"/>
+          <button type="button" class="btn active" style="padding:2px 7px;font-size:10.8px;" onclick="submitNewProjectMove()">Move</button>
+          <button type="button" class="btn" style="padding:2px 6px;font-size:10.8px;" onclick="cancelNewProjectMove()" title="Cancel">✕</button>
+        </span>`;
+    } else {
+      const opts = knownProjectNames(curProj).map(pName =>
+        `<option value="${escAttr(pName)}" ${pName === curProj ? "selected" : ""}>${escHtml(pName)}</option>`
+      ).join("") + `<option value="__new__">+ New project…</option>`;
+      projControlHtml = `
+        <span class="proj-crumb-wrap" title="Move this memory note to a different project">
+          <span class="dot" style="background:${pCol}"></span>
+          <select id="noteProjectSelect" class="note-proj-select" aria-label="Move note to project"
+                  ${state.projectMoveBusy ? "disabled" : ""}
+                  onchange="onNoteProjectSelectChange(this)">${opts}</select>
+        </span>`;
+    }
+  }
+
+  const moveBadgeHtml = state.projectMoveStatus
+    ? `<span class="proj-move-badge ${state.projectMoveStatus.ok ? '' : 'err'}">${escHtml(state.projectMoveStatus.text)}</span>`
+    : "";
+
   document.getElementById("readerCrumb").innerHTML = `
     <span class="cat-badge" style="background:${col}22;color:${col};border:1px solid ${col}55;">
       ${escHtml(n.prefix)}
     </span>
-    <span style="white-space:nowrap;">${escHtml(n.project || "vault")}</span>
+    ${projControlHtml}
     <span style="color:var(--text-dim)">/</span>
     <b style="color:var(--text)" title="${escAttr(n.filename)}">${escHtml(n.filename)}</b>
+    ${moveBadgeHtml}
   `;
   const pct = Math.min(100, Math.round((n.lines / n.max_lines) * 100));
   const fill = document.getElementById("readerBudgetFill");

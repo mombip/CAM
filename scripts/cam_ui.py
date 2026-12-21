@@ -22,6 +22,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -48,6 +49,7 @@ if hasattr(sys.stderr, "reconfigure"):
 DEFAULT_BASE_PORT = 8788
 CODE_SPAN_RE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9_-]*)(?:[|#][^\]]*)?\]\]")
+PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLACEHOLDER_IDS = {"note-id", "related-note-id"}
 
 _PARSE_CACHE_LOCK = threading.Lock()
@@ -406,6 +408,150 @@ def build_note_payload(vault: Path, raw_id: str) -> dict[str, Any]:
     }
 
 
+def _write_text_atomic(path: Path, content: str) -> None:
+    fd, tmp_str = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    tmp_path = Path(tmp_str)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content.encode("utf-8"))
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def move_note_project(
+    vault: Path,
+    raw_id: str,
+    raw_project: str,
+) -> tuple[dict[str, Any], int]:
+    """Move an atomic note in `vault` to `raw_project`, updating frontmatter, INDEX.md, and Git."""
+    new_project = str(raw_project or "").strip()
+    if (
+        not new_project
+        or not PROJECT_NAME_RE.fullmatch(new_project)
+        or new_project.lower() == "vault"
+    ):
+        return (
+            {
+                "ok": False,
+                "error": (
+                    "Invalid project name (use 1-64 letters, digits, '-', '_', or '.'; "
+                    "e.g. 'global' or a repo name)."
+                ),
+            },
+            400,
+        )
+
+    path, max_lines = _resolve_safe_note(vault, raw_id)
+    if path is None or not path.is_file():
+        return {"ok": False, "error": f"Note '{raw_id}' not found in {vault}"}, 404
+    if path.name in ("INDEX.md", "handoff-current.md"):
+        return (
+            {
+                "ok": False,
+                "error": f"Core vault file '{path.name}' cannot be assigned to a project.",
+            },
+            400,
+        )
+
+    with cam_git.vault_lock(vault):
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        lines = raw.splitlines()
+        end_idx = None
+        if lines and lines[0].strip() == "---":
+            for idx in range(1, len(lines)):
+                if lines[idx].strip() == "---":
+                    end_idx = idx
+                    break
+        if end_idx is None:
+            return (
+                {"ok": False, "error": f"Note '{path.name}' is missing valid YAML frontmatter."},
+                400,
+            )
+
+        meta, _ = cam_recall._parse_frontmatter(raw)
+        note_id = str(meta.get("id") or path.stem).strip()
+        old_project = str(meta.get("project") or "global").strip() or "global"
+        tags = [t.strip() for t in cam_recall._as_list(meta.get("tags")) if t.strip()]
+
+        changed = old_project != new_project
+        if changed:
+            proj_idx = None
+            id_idx = None
+            for idx in range(1, end_idx):
+                key = lines[idx].split(":", 1)[0].strip() if ":" in lines[idx] else ""
+                if key == "id" and id_idx is None:
+                    id_idx = idx
+                elif key == "project" and proj_idx is None:
+                    proj_idx = idx
+
+            new_lines = list(lines)
+            if proj_idx is not None:
+                new_lines[proj_idx] = f"project: {new_project}"
+            else:
+                insert_at = (id_idx + 1) if id_idx is not None else 1
+                new_lines.insert(insert_at, f"project: {new_project}")
+                if len(new_lines) >= max_lines:
+                    return (
+                        {
+                            "ok": False,
+                            "error": (
+                                f"Cannot add 'project:' line: '{path.name}' would reach "
+                                f"{len(new_lines)} lines (limit < {max_lines})."
+                            ),
+                        },
+                        400,
+                    )
+
+            _write_text_atomic(path, "\n".join(new_lines) + "\n")
+
+            index_path = vault / "INDEX.md"
+            commit_paths = [path]
+            if index_path.is_file():
+                idx_raw = index_path.read_text(encoding="utf-8", errors="replace")
+                bullet_re = re.compile(
+                    rf"^(- \[\[{re.escape(note_id)}\]\] — (.*?))(?: \[([^\[\]]*)\])?[ \t]*$",
+                    re.MULTILINE,
+                )
+                m = bullet_re.search(idx_raw)
+                if m:
+                    display_tags = list(tags)
+                    if new_project != "global" and new_project not in display_tags:
+                        display_tags.append(new_project)
+                    tag_suffix = f" [{', '.join(display_tags)}]" if display_tags else ""
+                    new_bullet = f"{m.group(1)}{tag_suffix}"
+                    updated_idx = idx_raw[: m.start()] + new_bullet + idx_raw[m.end() :]
+                    if updated_idx != idx_raw:
+                        _write_text_atomic(index_path, updated_idx)
+                        commit_paths.append(index_path)
+
+            vault_key = str(vault.resolve())
+            with _PARSE_CACHE_LOCK:
+                vcache = _NOTE_PARSE_CACHE.get(vault_key)
+                if vcache is not None:
+                    vcache.pop(path.name, None)
+
+            cam_git.auto_commit(
+                vault,
+                f"cam: move {note_id} to project {new_project}",
+                paths=commit_paths,
+            )
+
+    return (
+        {
+            "ok": True,
+            "changed": changed,
+            "id": note_id,
+            "old_project": old_project,
+            "project": new_project,
+            "note": build_note_payload(vault, note_id),
+            "vault": build_vault_payload(vault),
+        },
+        200,
+    )
+
+
 def make_handler(vault: Path):
     class CamUiHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -470,6 +616,55 @@ def make_handler(vault: Path):
                         ],
                     }
                 )
+                return
+
+            self._send_json({"ok": False, "error": f"Not found: {route}"}, status=404)
+
+        def _is_allowed_local_origin(self) -> bool:
+            origin = (self.headers.get("Origin") or "").strip()
+            if not origin:
+                return True
+            try:
+                parsed_origin = urllib.parse.urlparse(origin)
+            except ValueError:
+                return False
+            return parsed_origin.hostname in ("127.0.0.1", "localhost", "::1")
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            route = parsed.path
+
+            if not self._is_allowed_local_origin():
+                self._send_json(
+                    {"ok": False, "error": "Forbidden cross-origin request"}, status=403
+                )
+                return
+
+            if route == "/api/note/project":
+                try:
+                    raw_len = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    raw_len = -1
+                if raw_len < 0 or raw_len > 16384:
+                    self._send_json(
+                        {"ok": False, "error": "Invalid request payload size"}, status=400
+                    )
+                    return
+                body_bytes = self.rfile.read(raw_len) if raw_len > 0 else b"{}"
+                try:
+                    body_json = json.loads(body_bytes.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    self._send_json({"ok": False, "error": "Invalid JSON body"}, status=400)
+                    return
+                if not isinstance(body_json, dict):
+                    self._send_json(
+                        {"ok": False, "error": "JSON body must be an object"}, status=400
+                    )
+                    return
+                note_id = str(body_json.get("id") or "")
+                target_project = str(body_json.get("project") or "")
+                payload, status = move_note_project(vault, note_id, target_project)
+                self._send_json(payload, status=status)
                 return
 
             self._send_json({"ok": False, "error": f"Not found: {route}"}, status=404)

@@ -299,10 +299,12 @@ hints on every diagram):
   6. **Adjacency & Shared-Tag Matrix (`Matrix`):** *Les Misérables*-style `N × N`
      co-occurrence grid reorderable by **Category**, **Project**, or **Links**,
      revealing dense link blocks alongside shared `#tag` overlap.
-- **Markdown Content Reader & Backlinks Inspector:** Line-budget gauge
-  (`lines / 80`), clickable `#tag` chips and inline `[[note-id]]` wikilinks,
-  Raw/Rendered toggle, and bidirectional **← Incoming Backlinks** / **→ Outgoing
-  Links** cards.
+- **Markdown Content Reader, Project Switcher & Backlinks Inspector:** Header
+  project selector (`+ New project…`, plus drag-and-drop between project folders
+  when grouped by **Project**) that updates YAML frontmatter, `INDEX.md`, and
+  scoped Git history in one click; line-budget gauge (`lines / 80`); clickable
+  `#tag` chips and inline `[[note-id]]` wikilinks; Raw/Rendered toggle; and
+  bidirectional **← Incoming Backlinks** / **→ Outgoing Links** cards.
 
 ```bash
 # Start in the background and open http://127.0.0.1:8788 in your browser
