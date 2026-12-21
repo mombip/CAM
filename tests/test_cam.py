@@ -1056,6 +1056,91 @@ class TestCamMcpServer(unittest.TestCase):
                 else:
                     os.environ["CAM_STATE_DIR"] = old_state
 
+    def test_cam_save_enforces_tag_cap_family_limit_and_type_echo_with_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            init_cam.init_vault(vault, git_init=False)
+
+            # Pre-existing legacy note must remain completely untouched
+            legacy = vault / "bug-legacy-note.md"
+            legacy_content = (
+                "---\n"
+                "id: bug-legacy-note\n"
+                "project: global\n"
+                "tags: [bug, pitfall, a, b, c, d]\n"
+                "links: []\n"
+                "source_files: []\n"
+                "updated: 2026-12-20\n"
+                "---\n\n"
+                "# Legacy Note\n\n"
+                "- Untouched old note.\n"
+            )
+            legacy.write_text(legacy_content, encoding="utf-8")
+
+            old_vault = os.environ.get("CAM_VAULT")
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                res = cam_mcp.call_tool(
+                    "cam_save",
+                    {
+                        "note_id": "dec-tag-hygiene",
+                        "summary": "Enforces tag budget and rules on save.",
+                        "tags": [
+                            "decision",          # type echo for dec- -> dropped
+                            "adr",               # type echo for dec- -> dropped
+                            "tool",              # bare family word -> dropped
+                            "claude-import",     # drop list -> dropped
+                            "tools",             # umbrella with tool-* present -> dropped
+                            "tool-git",          # tool #1 (kept)
+                            "tool-pytest",       # tool #2 (kept)
+                            "tool-uv",           # tool #3 -> over max 2/family (dropped)
+                            "tests",             # synonym -> testing (kept, #3)
+                            "security",          # kept (#4)
+                            "performance",       # over CAP=4 -> dropped
+                        ],
+                        "body": "# Tag Hygiene\n\n- Keep tags crisp.\n",
+                    },
+                )
+                self.assertFalse(res["isError"])
+                reply = res["content"][0]["text"]
+                self.assertIn("type-echo", reply)
+                self.assertIn("bare family", reply)
+                self.assertIn("max 2 per family", reply)
+                self.assertIn("capped tags to 4", reply)
+
+                saved_txt = (vault / "dec-tag-hygiene.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [tool-git, tool-pytest, testing, security]", saved_txt)
+                # Legacy note untouched
+                self.assertEqual(legacy.read_text(encoding="utf-8"), legacy_content)
+
+                # Custom cap in <vault>/tags.json is respected
+                vocab = json.loads((vault / "tags.json").read_text(encoding="utf-8"))
+                vocab["cap"] = 2
+                (vault / "tags.json").write_text(json.dumps(vocab, indent=2) + "\n", encoding="utf-8")
+                warns: list[str] = []
+                p_custom = init_cam.create_note(
+                    vault,
+                    note_id="con-custom-cap",
+                    title="Custom Cap",
+                    tags=["practise-tdd", "testing", "security"],
+                    summary="Respects vault tags.json cap.",
+                    tag_warnings_out=warns,
+                )
+                self.assertIn("tags: [practise-tdd, testing]", p_custom.read_text(encoding="utf-8"))
+                self.assertTrue(any("capped tags to 2" in w for w in warns))
+            finally:
+                if old_vault is None:
+                    os.environ.pop("CAM_VAULT", None)
+                else:
+                    os.environ["CAM_VAULT"] = old_vault
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
 
 class TestDualAgentHooks(unittest.TestCase):
     def _run_hook(self, payload: dict) -> dict | None:

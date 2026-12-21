@@ -134,7 +134,10 @@ TOOLS: list[dict[str, Any]] = [
                 "tags": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Topic tags for YAML frontmatter and INDEX.md.",
+                    "description": (
+                        "At most 4 lowercase kebab-case tags from tags.json "
+                        "(bare area or <family>-<name>; max 2 per family; no prefix echoes or provenance)."
+                    ),
                 },
                 "aliases": {
                     "type": "array",
@@ -293,6 +296,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not note_id or not summary or not body:
             return _tool_result("note_id, summary, and body are required", is_error=True)
         dropped_links: list[str] = []
+        tag_warnings: list[str] = []
         try:
             saved_path = init_cam.create_note(
                 vault_path=vault,
@@ -308,6 +312,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 force=True,
                 drop_missing_links=True,
                 dropped_links_out=dropped_links,
+                tag_warnings_out=tag_warnings,
             )
         except ValueError as exc:
             return _tool_result(str(exc), is_error=True)
@@ -328,6 +333,8 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         record_memory_write()
         qmd_refreshed = _refresh_qmd_async()
         notes_parts: list[str] = []
+        if tag_warnings:
+            notes_parts.extend(f"warning: {w}" for w in tag_warnings)
         if dropped_links:
             notes_parts.append(f"dropped missing links: {', '.join(dropped_links)}")
         if inline_missing:

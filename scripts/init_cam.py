@@ -189,6 +189,26 @@ def init_vault(
 PLACEHOLDER_LINKS = frozenset({"note-id", "related-note-id"})
 
 
+DEFAULT_TAG_CAP = 4
+DEFAULT_MAX_PER_FAMILY = 2
+
+
+def _load_vocab(cam_dir: Path | None) -> dict:
+    if cam_paths is not None and hasattr(cam_paths, "load_tag_vocab"):
+        return cam_paths.load_tag_vocab(cam_dir)
+    tpl = REPO_ROOT / "templates" / "tags.json"
+    if tpl.is_file():
+        try:
+            import json  # noqa: PLC0415
+
+            data = json.loads(tpl.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
 def _clean_tags(tags: list[str] | None) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -200,6 +220,126 @@ def _clean_tags(tags: list[str] | None) -> list[str]:
             seen.add(val)
             out.append(val)
     return out
+
+
+def _apply_tag_hygiene(
+    tags: list[str] | None,
+    note_id: str,
+    vocab: dict,
+) -> tuple[list[str], list[str]]:
+    """Normalize, canonicalize, drop forbidden/echo/umbrella tags, and cap per family & total."""
+    raw_clean = _clean_tags(tags)
+    if not raw_clean:
+        return [], []
+
+    prefix = note_id.split("-", 1)[0].lower() if "-" in note_id else ""
+    try:
+        cap = max(1, int(vocab.get("cap") or DEFAULT_TAG_CAP))
+    except (TypeError, ValueError):
+        cap = DEFAULT_TAG_CAP
+    try:
+        max_per_family = max(1, int(vocab.get("max_per_family") or DEFAULT_MAX_PER_FAMILY))
+    except (TypeError, ValueError):
+        max_per_family = DEFAULT_MAX_PER_FAMILY
+
+    families = {str(k).strip().lower() for k in (vocab.get("families") or {}) if str(k).strip()}
+    synonyms = {
+        str(k).strip().lower(): str(v).strip().lower()
+        for k, v in (vocab.get("synonyms") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    drop_set = {str(x).strip().lower() for x in (vocab.get("drop") or []) if str(x).strip()}
+    type_aliases_map = vocab.get("type_aliases") or {}
+    type_echoes = {
+        str(x).strip().lower()
+        for x in (type_aliases_map.get(prefix) or [])
+        if str(x).strip()
+    }
+    if prefix:
+        type_echoes.add(prefix)
+    umbrellas = {
+        str(k).strip().lower(): str(v).strip().lower()
+        for k, v in (vocab.get("umbrellas") or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+
+    # 1. Canonicalize via synonyms and deduplicate preserving order
+    canonical: list[str] = []
+    seen: set[str] = set()
+    for t in raw_clean:
+        mapped = synonyms.get(t, t)
+        if mapped and mapped not in seen:
+            seen.add(mapped)
+            canonical.append(mapped)
+
+    # 2. Drop disallowed tags, prefix type echoes, and bare family words
+    dropped_disallowed: list[str] = []
+    dropped_echoes: list[str] = []
+    dropped_bare_family: list[str] = []
+    surviving: list[str] = []
+    for t in canonical:
+        if t in drop_set:
+            dropped_disallowed.append(t)
+        elif t in type_echoes:
+            dropped_echoes.append(t)
+        elif t in families:
+            dropped_bare_family.append(t)
+        else:
+            surviving.append(t)
+
+    # 3. Drop umbrellas when a specific member of that family is present
+    dropped_umbrellas: list[str] = []
+    after_umbrellas: list[str] = []
+    for t in surviving:
+        fam_prefix = umbrellas.get(t)
+        if fam_prefix and any(
+            other != t and other.startswith(fam_prefix) and len(other) > len(fam_prefix)
+            for other in surviving
+        ):
+            dropped_umbrellas.append(t)
+        else:
+            after_umbrellas.append(t)
+
+    # 4. Enforce max per family (default 2) and total CAP (default 4)
+    kept: list[str] = []
+    fam_counts: dict[str, int] = {}
+    dropped_fam_cap: list[str] = []
+    dropped_cap: list[str] = []
+    for t in after_umbrellas:
+        fam: str | None = None
+        if "-" in t:
+            cand_fam, rest = t.split("-", 1)
+            if cand_fam in families and rest:
+                fam = cand_fam
+        if fam is not None and fam_counts.get(fam, 0) >= max_per_family:
+            dropped_fam_cap.append(t)
+            continue
+        if len(kept) >= cap:
+            dropped_cap.append(t)
+            continue
+        kept.append(t)
+        if fam is not None:
+            fam_counts[fam] = fam_counts.get(fam, 0) + 1
+
+    warnings: list[str] = []
+    if dropped_echoes:
+        warnings.append(f"dropped type-echo tag(s) for '{prefix}-': {', '.join(dropped_echoes)}")
+    if dropped_bare_family:
+        warnings.append(
+            f"dropped bare family tag(s) (use '<family>-<name>'): {', '.join(dropped_bare_family)}"
+        )
+    if dropped_disallowed:
+        warnings.append(f"dropped disallowed tag(s): {', '.join(dropped_disallowed)}")
+    if dropped_umbrellas:
+        warnings.append(f"dropped redundant umbrella tag(s): {', '.join(dropped_umbrellas)}")
+    if dropped_fam_cap:
+        warnings.append(
+            f"dropped tag(s) exceeding max {max_per_family} per family: {', '.join(dropped_fam_cap)}"
+        )
+    if dropped_cap:
+        warnings.append(f"capped tags to {cap} (dropped: {', '.join(dropped_cap)})")
+
+    return kept, warnings
 
 
 def _clean_link_target(raw: str) -> str:
@@ -259,6 +399,7 @@ def create_note(
     force: bool = False,
     drop_missing_links: bool = False,
     dropped_links_out: list[str] | None = None,
+    tag_warnings_out: list[str] | None = None,
 ) -> Path:
     """Create or update an atomic `<prefix>-<slug>.md` note (<80 lines) and register in INDEX.md."""
     if not SLUG_RE.match(note_id):
@@ -276,7 +417,10 @@ def create_note(
         raise FileExistsError(f"Note already exists: {note_path} (use --force to overwrite)")
 
     today = dt.date.today().isoformat()
-    clean_tags = _clean_tags(tags)
+    vocab = _load_vocab(cam_dir)
+    clean_tags, tag_warnings = _apply_tag_hygiene(tags, note_id=note_id, vocab=vocab)
+    if tag_warnings_out is not None and tag_warnings:
+        tag_warnings_out.extend(tag_warnings)
     clean_aliases = _clean_aliases(aliases)
     existing_ids: set[str] | None = None
     if drop_missing_links:
@@ -459,6 +603,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.new_note:
         try:
+            tag_warnings: list[str] = []
             note_path = create_note(
                 vault_path=cam_dir,
                 note_id=args.new_note,
@@ -470,7 +615,10 @@ def main(argv: list[str] | None = None) -> int:
                 project=args.project,
                 summary=args.summary,
                 force=args.force,
+                tag_warnings_out=tag_warnings,
             )
+            for warn in tag_warnings:
+                print(f"[cam:init] warning: {warn}", file=sys.stderr)
             print(f"[cam:init] created note {note_path}")
         except (ValueError, FileExistsError) as exc:
             print(f"[cam:init] error: {exc}", file=sys.stderr)
