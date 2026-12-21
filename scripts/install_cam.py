@@ -50,6 +50,8 @@ RUNTIME_SCRIPTS = (
     "cam_hook.py",
     "cam_recall.py",
     "cam_mcp.py",
+    "cam_tags.py",
+    "vocab-general.json",
     "cam_ui.py",
     "cam_ui_html.py",
     "init_cam.py",

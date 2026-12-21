@@ -63,11 +63,13 @@ CAM/
 │   ├── mcp_config.json
 │   ├── rules/AGENTS.md
 │   └── skills/cam/SKILL.md
-├── templates/                       # Vault & config templates (INDEX.md, handoff, note, MCP)
+├── templates/                       # Vault & config templates (INDEX.md, handoff, note, tags.json, MCP)
 ├── scripts/
 │   ├── cam_paths.py                 # Shared vault (`~/.cam` / `CAM_VAULT`) & project detection
 │   ├── cam_mcp.py                   # Zero-dep stdlib MCP server (`cam_search`, `cam_get`, `cam_save`, `cam_handoff`) + QMD fusion
 │   ├── cam_recall.py                # Zero-dep BM25F + 1-hop wikilink + optional QMD hybrid CLI
+│   ├── cam_tags.py / .sh            # Zero-dep tag hygiene CLI (`audit`, `plan`, `apply`, `suggest`, `gaps`)
+│   ├── vocab-general.json           # Fallback general tag vocabulary (synced with `templates/tags.json`)
 │   ├── cam_ui.py / .sh              # Local Memory Navigator web service (Tree + 6 D3 Graph/Group Views + Reader)
 │   ├── cam_ui_html.py               # Self-contained frontend for CAM Memory Navigator
 │   ├── cam_git.py                   # Automatic vault Git commits & remote backup/sync CLI
@@ -154,7 +156,7 @@ irm https://raw.githubusercontent.com/<owner>/CAM/main/scripts/init_cam.py | pyt
 ### What Global Install Sets Up
 
 Running `python scripts/install_cam.py --global` configures:
-- **Shared Cross-Project Vault:** `~/.cam/` (`INDEX.md`, `handoff-current.md`, `.gitignore`, and local `git init`)
+- **Shared Cross-Project Vault:** `~/.cam/` (`INDEX.md`, `handoff-current.md`, `tags.json`, `.gitignore`, and local `git init`)
 - **Claude Code:** `~/.claude/skills/cam/SKILL.md` and `~/.claude/plugins/cam/` (self-contained `cam_mcp.py`, `cam_hook.py`, `hooks/hooks.json`, `.mcp.json`, and `.claude-plugin/marketplace.json`)
 - **Google Antigravity:** `~/.gemini/config/plugins/cam/` (`plugin.json`, `hooks.json`, `mcp_config.json`, `rules/AGENTS.md`, copied `skills/cam/SKILL.md`, and bundled scripts — auto-discovered live)
 - **Codex & Open Agent Standard:** `~/.agents/skills/cam/SKILL.md`
@@ -236,7 +238,7 @@ tools (`qmd_search`, `qmd_vector_search`, `qmd_get`) exposed directly alongside
 ```bash
 # Hybrid local search from any terminal
 python scripts/cam_recall.py "authentication token rotation"
-python scripts/cam_recall.py --tags conventions --prefix con
+python scripts/cam_recall.py --tags errors --prefix con
 
 # Measure hit@1 / hit@3 on a JSON set of {query, expected} benchmark cases
 python scripts/cam_recall.py --no-qmd --eval queries.json
@@ -246,10 +248,10 @@ python scripts/init_cam.py --new-note con-error-handling \
   --project global \
   --title "Error Handling Standard" \
   --aliases "typed errors,error enum" \
-  --tags "conventions,errors" \
+  --tags "errors,coding-error-handling" \
   --summary "Always return typed domain errors at module boundaries."
 
-# Validate ~/.cam/ invariants (line limits, frontmatter, index, wikilinks)
+# Validate ~/.cam/ invariants (hard errors + advisory tag hygiene warnings; --strict-tags to fail on tag warnings)
 python scripts/validate_cam.py
 ```
 
@@ -349,8 +351,8 @@ every `cam_save` / `cam_handoff` once `origin` is configured.)*
 
 ### `~/.cam/INDEX.md` (Strictly < 100 Lines)
 ```markdown
-- [[con-error-handling]] — Always return typed domain errors at module boundaries. [conventions, errors]
-- [[dec-storage-engine]] — Chose embedded SQLite over external DB [decision, storage, web-api]
+- [[con-error-handling]] — Always return typed domain errors at module boundaries. [errors, coding-error-handling]
+- [[dec-storage-engine]] — Chose embedded SQLite over external DB [storage, database, web-api]
 ```
 
 ### `~/.cam/handoff-current.md` (Strictly < 60 Lines)
@@ -372,11 +374,48 @@ Standardized sections: `## Active Goal`, `## Recent Changes`,
 id: dec-storage-engine
 project: global
 aliases: [embedded db, sqlite storage]  # optional: synonyms / second-language terms
-tags: [decision, storage]
+tags: [storage, database]
 links: [arch-core-pipeline]
 source_files: [src/storage/engine.ts]
 updated: 2026-12-20
 ---
+```
+
+### Tag Hygiene (`~/.cam/tags.json` & `scripts/cam_tags.py`)
+`init_cam.py` seeds `~/.cam/tags.json` from `templates/tags.json` only when
+missing (never overwriting a user's vocabulary). By default, notes carry at
+most **4** lowercase kebab-case tags (**max 2 per family**), drawn from bare
+area tags or `<family>-<name>` members (`tool-`, `service-`, `module-`, `app-`,
+`coding-`, `skill-`, `pitfall-`, `method-`, `idea-`, `practise-`,
+`constraint-`, `rule-`, `git-`), without repeating note prefixes (`arch-`/`dec-`/
+`con-`/`bug-`/`dom-`), bare family words, or provenance. `cam_save` normalizes
+and caps tags with non-fatal warnings, `validate_cam.py` emits tag warnings by
+default (`--strict-tags` to fail), and `cam_recall.py` indexes family tags by
+their name part (`tool-git` → `git`) while keeping `--tags` filtering exact.
+
+To clean existing vaults or discover new tag contexts, use the zero-dependency
+`scripts/cam_tags.py` CLI (Python 3.10+, or `scripts/cam_tags.sh`). Unlike
+`cam_recall.py` and `validate_cam.py`, `cam_tags.py` takes the vault path
+positionally (e.g. `"${CAM_VAULT:-$HOME/.cam}"`), reads `<vault>/tags.json`,
+and falls back to `scripts/vocab-general.json`:
+
+```bash
+# 1. Inspect current tag health (counts, echoes, singletons, worst offenders)
+python scripts/cam_tags.py audit "${CAM_VAULT:-$HOME/.cam}"
+
+# 2. Generate a deterministic pruning plan (nothing written) & review a sample
+python scripts/cam_tags.py plan "${CAM_VAULT:-$HOME/.cam}" -o /tmp/cam-tag-plan.json
+
+# 3. Apply the reviewed plan (only tags + INDEX.md change; one git commit,
+#    preceded by a checkpoint commit if planned files have uncommitted edits;
+#    undo with: git -C ~/.cam revert <commit>)
+python scripts/cam_tags.py apply "${CAM_VAULT:-$HOME/.cam}" /tmp/cam-tag-plan.json --commit
+
+# Suggest evidence-ranked tags for a draft note (stdin or --file)
+python scripts/cam_tags.py suggest "${CAM_VAULT:-$HOME/.cam}" --file draft.md
+
+# Find frequent uncovered terms across notes (propose new tags to the user before adding)
+python scripts/cam_tags.py gaps "${CAM_VAULT:-$HOME/.cam}"
 ```
 
 ---
