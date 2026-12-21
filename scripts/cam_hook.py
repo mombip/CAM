@@ -380,7 +380,9 @@ def consume_stop_checkpoint(session_id: str | None, is_claude: bool) -> str | No
 def _path_is_vault_dir(raw_path: str, vault: Path, cwd: str | Path) -> bool:
     if not raw_path:
         return False
-    if not re.search(r"[*?\[\]]", raw_path) and Path(raw_path).suffix.lower() == ".md":
+    if not re.search(r"[*?\[\]]", raw_path) and (
+        Path(raw_path).suffix.lower() == ".md" or Path(raw_path).name == "tags.json"
+    ):
         return False
     try:
         base = Path(cwd).expanduser().resolve()
@@ -401,7 +403,7 @@ def check_bulk_cam_access(tool: str, args: dict[str, Any], cwd: str | Path) -> s
         vault_str = str(vault)
         if ".cam" not in cmd and vault_str not in cmd and "CAM_VAULT" not in cmd:
             return None
-        if re.search(r"\.md\b", cmd) and "*" not in cmd:
+        if re.search(r"(?:\.md|tags\.json)\b", cmd) and "*" not in cmd:
             return None
         if re.search(r"(-Exclude|--exclude|--ignore|-notmatch)\s+['\"]?\\?\.cam", cmd, re.I):
             return None
