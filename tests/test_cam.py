@@ -812,8 +812,10 @@ class TestCamMcpServer(unittest.TestCase):
     def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
             env = dict(os.environ)
             env["CAM_VAULT"] = str(vault)
+            env["CAM_STATE_DIR"] = str(state)
             env["CAM_QMD_URL"] = "http://127.0.0.1:1/mcp"  # offline port -> instant local BM25F fallback
 
             messages = [
@@ -915,6 +917,70 @@ class TestCamMcpServer(unittest.TestCase):
 
             # Resulting vault satisfies every CAM invariant
             self.assertEqual(validate_cam.validate_vault(vault), [])
+
+    def test_cam_save_normalizes_tags_links_and_drops_missing_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            init_cam.init_vault(vault, git_init=False)
+            init_cam.create_note(
+                vault,
+                note_id="arch-core-bus",
+                title="Core Bus",
+                tags=["#Core_Arch", "Core Arch", "BUS"],
+                summary="Existing target note.",
+            )
+
+            old_vault = os.environ.get("CAM_VAULT")
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                res = cam_mcp.call_tool(
+                    "cam_save",
+                    {
+                        "note_id": "dec-retry-worker",
+                        "summary": "Worker retries failed messages.",
+                        "tags": ["Worker_Queue", "#worker queue", "HTTP"],
+                        "aliases": ["ponawianie", "Retry Worker"],
+                        "links": [
+                            "[[arch-core-bus|Core Bus]]",
+                            "arch-hallucinated-note",
+                            "dec-retry-worker",
+                        ],
+                        "body": (
+                            "# Retry Worker\n\n"
+                            "- Uses [[arch-core-bus]] and mentions [[dec-not-created-yet]].\n"
+                        ),
+                    },
+                )
+                self.assertFalse(res["isError"])
+                reply = res["content"][0]["text"]
+                self.assertIn("dropped missing links: arch-hallucinated-note", reply)
+                self.assertIn("unresolved inline wikilinks: [[dec-not-created-yet]]", reply)
+
+                saved_txt = (vault / "dec-retry-worker.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [worker-queue, http]", saved_txt)
+                self.assertIn("links: [arch-core-bus]", saved_txt)
+                self.assertNotIn("arch-hallucinated-note", saved_txt)
+                self.assertIn("aliases: [ponawianie, Retry Worker]", saved_txt)
+
+                core_txt = (vault / "arch-core-bus.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [core-arch, bus]", core_txt)
+
+                # Frontmatter links validate cleanly (ignoring the explicit dangling inline link)
+                errors = validate_cam.validate_vault(vault)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("broken inline wikilink [[dec-not-created-yet]]", errors[0])
+            finally:
+                if old_vault is None:
+                    os.environ.pop("CAM_VAULT", None)
+                else:
+                    os.environ["CAM_VAULT"] = old_vault
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
 
 
 class TestDualAgentHooks(unittest.TestCase):

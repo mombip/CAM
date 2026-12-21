@@ -172,6 +172,52 @@ def init_vault(
     return cam_dir, actions
 
 
+PLACEHOLDER_LINKS = frozenset({"note-id", "related-note-id"})
+
+
+def _clean_tags(tags: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in tags or []:
+        val = str(raw).strip().lstrip("#").strip().lower()
+        val = re.sub(r"[\s_]+", "-", val)
+        val = re.sub(r"-{2,}", "-", val).strip("-")
+        if val and val not in seen:
+            seen.add(val)
+            out.append(val)
+    return out
+
+
+def _clean_link_target(raw: str) -> str:
+    s = str(raw).strip().strip("'\"")
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2].strip()
+    s = s.split("|", 1)[0].split("#", 1)[0].strip()
+    if s.endswith(".md"):
+        s = s[:-3]
+    return s
+
+
+def _clean_links(
+    links: list[str] | None,
+    note_id: str,
+    existing_ids: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    kept: list[str] = []
+    dropped: list[str] = []
+    seen: set[str] = set()
+    for raw in links or []:
+        target = _clean_link_target(raw)
+        if not target or target == note_id or target in PLACEHOLDER_LINKS or target in seen:
+            continue
+        seen.add(target)
+        if existing_ids is not None and target not in existing_ids:
+            dropped.append(target)
+        else:
+            kept.append(target)
+    return kept, dropped
+
+
 def _clean_aliases(aliases: list[str] | None) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -197,6 +243,8 @@ def create_note(
     summary: str | None = None,
     body_text: str | None = None,
     force: bool = False,
+    drop_missing_links: bool = False,
+    dropped_links_out: list[str] | None = None,
 ) -> Path:
     """Create or update an atomic `<prefix>-<slug>.md` note (<80 lines) and register in INDEX.md."""
     if not SLUG_RE.match(note_id):
@@ -214,9 +262,18 @@ def create_note(
         raise FileExistsError(f"Note already exists: {note_path} (use --force to overwrite)")
 
     today = dt.date.today().isoformat()
-    clean_tags = [t.strip() for t in (tags or []) if t.strip()]
+    clean_tags = _clean_tags(tags)
     clean_aliases = _clean_aliases(aliases)
-    clean_links = [l.strip() for l in (links or []) if l.strip()]
+    existing_ids: set[str] | None = None
+    if drop_missing_links:
+        existing_ids = {
+            p.stem
+            for p in cam_dir.glob("*.md")
+            if p.name not in ("INDEX.md", "handoff-current.md")
+        }
+    clean_links, dropped_links = _clean_links(links, note_id=note_id, existing_ids=existing_ids)
+    if dropped_links_out is not None and dropped_links:
+        dropped_links_out.extend(dropped_links)
     clean_sources = [s.strip() for s in (source_files or []) if s.strip()]
     clean_project = (project or "global").strip() or "global"
     display_title = title or note_id.split("-", 1)[1].replace("-", " ").title()

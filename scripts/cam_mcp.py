@@ -290,6 +290,7 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         body = str(args.get("body") or "").strip()
         if not note_id or not summary or not body:
             return _tool_result("note_id, summary, and body are required", is_error=True)
+        dropped_links: list[str] = []
         try:
             saved_path = init_cam.create_note(
                 vault_path=vault,
@@ -303,12 +304,37 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 summary=summary,
                 body_text=body,
                 force=True,
+                drop_missing_links=True,
+                dropped_links_out=dropped_links,
             )
         except ValueError as exc:
             return _tool_result(str(exc), is_error=True)
+        existing_ids = {
+            p.stem
+            for p in vault.glob("*.md")
+            if p.name not in ("INDEX.md", "handoff-current.md")
+        }
+        clean_body = cam_recall.CODE_SPAN_RE.sub(" ", body)
+        inline_missing = sorted(
+            {
+                ref
+                for ref in cam_recall.WIKILINK_RE.findall(clean_body)
+                if ref not in existing_ids
+                and ref not in ("note-id", "related-note-id")
+            }
+        )
         record_memory_write()
         qmd_refreshed = _refresh_qmd_async()
-        suffix = " (triggered qmd update)" if qmd_refreshed else ""
+        notes_parts: list[str] = []
+        if dropped_links:
+            notes_parts.append(f"dropped missing links: {', '.join(dropped_links)}")
+        if inline_missing:
+            notes_parts.append(
+                f"warning: unresolved inline wikilinks: {', '.join(f'[[{x}]]' for x in inline_missing)}"
+            )
+        if qmd_refreshed:
+            notes_parts.append("triggered qmd update")
+        suffix = f" ({'; '.join(notes_parts)})" if notes_parts else ""
         return _tool_result(f"saved {saved_path}{suffix}")
 
     if name == "cam_handoff":
