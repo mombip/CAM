@@ -600,6 +600,62 @@ class TestRecallAndQmdHybridFusion(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_qmd_offline_cache_skips_repeat_connects_and_is_keyed_by_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            old_ttl = os.environ.get("CAM_QMD_OFFLINE_TTL")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            os.environ.pop("CAM_QMD_OFFLINE_TTL", None)
+            try:
+                offline_url = "http://127.0.0.1:1/mcp"
+                other_url = "http://127.0.0.1:2/mcp"
+
+                with mock.patch(
+                    "socket.create_connection", side_effect=OSError("connection refused")
+                ) as m_conn:
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("test query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 1)
+                    _, kwargs = m_conn.call_args
+                    self.assertLessEqual(kwargs["timeout"], 0.15)
+
+                    # Second call to the same URL hits negative cache (0 socket calls)
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("another query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 1)
+
+                    # Different endpoint URL is NOT blocked by offline_url's cache entry
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("other query", qmd_endpoint=other_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 2)
+
+                    # Clearing the entry allows probing offline_url again
+                    cam_recall.clear_qmd_offline_cache(offline_url)
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("retry query", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 3)
+
+                    # Setting CAM_QMD_OFFLINE_TTL=0 bypasses negative cache
+                    os.environ["CAM_QMD_OFFLINE_TTL"] = "0"
+                    self.assertEqual(
+                        cam_recall.query_qmd_http("no cache", qmd_endpoint=offline_url), []
+                    )
+                    self.assertEqual(m_conn.call_count, 4)
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+                if old_ttl is None:
+                    os.environ.pop("CAM_QMD_OFFLINE_TTL", None)
+                else:
+                    os.environ["CAM_QMD_OFFLINE_TTL"] = old_ttl
+
 
 class TestCamMcpServer(unittest.TestCase):
     def test_mcp_stdio_save_search_get_handoff_and_guards(self) -> None:

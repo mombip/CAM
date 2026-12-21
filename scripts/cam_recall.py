@@ -17,9 +17,11 @@ import argparse
 import http.client
 import json
 import math
+import os
 import re
 import socket
 import sys
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +55,8 @@ B = 0.75
 DISTINCT_BONUS = 1.0
 PROJECT_BOOST = 0.75
 SUMMARY_CHARS = 110
+QMD_CONNECT_TIMEOUT = 0.15
+DEFAULT_QMD_OFFLINE_TTL = 60.0
 
 
 @dataclass
@@ -244,6 +248,81 @@ def _parse_mcp_http_body(raw: str) -> dict[str, Any] | None:
     return last
 
 
+def _qmd_offline_ttl() -> float:
+    raw = os.environ.get("CAM_QMD_OFFLINE_TTL")
+    if raw is None or not raw.strip():
+        return DEFAULT_QMD_OFFLINE_TTL
+    try:
+        return max(0.0, float(raw.strip()))
+    except ValueError:
+        return DEFAULT_QMD_OFFLINE_TTL
+
+
+def _qmd_offline_cache_path() -> Path:
+    return cam_paths.state_dir() / "qmd_offline.json"
+
+
+def _is_qmd_cached_offline(url: str) -> bool:
+    if _qmd_offline_ttl() <= 0.0:
+        return False
+    cpath = _qmd_offline_cache_path()
+    try:
+        data = json.loads(cpath.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        down_until = float(data.get(url) or 0.0)
+        return down_until > time.time()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _mark_qmd_offline(url: str) -> None:
+    ttl = _qmd_offline_ttl()
+    if ttl <= 0.0:
+        return
+    cpath = _qmd_offline_cache_path()
+    now = time.time()
+    data: dict[str, float] = {}
+    try:
+        raw = json.loads(cpath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                try:
+                    ts = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if ts > now:
+                    data[str(k)] = ts
+    except (OSError, ValueError):
+        data = {}
+    data[url] = now + ttl
+    try:
+        cpath.parent.mkdir(parents=True, exist_ok=True)
+        cpath.write_text(json.dumps(data) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_qmd_offline_cache(url: str | None = None) -> None:
+    """Clear cached offline status for one QMD URL (or all URLs when `url is None`)."""
+    cpath = _qmd_offline_cache_path()
+    try:
+        if not cpath.is_file():
+            return
+        if url is None:
+            cpath.unlink()
+            return
+        raw = json.loads(cpath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and url in raw:
+            raw.pop(url, None)
+            if raw:
+                cpath.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+            else:
+                cpath.unlink()
+    except (OSError, ValueError):
+        pass
+
+
 def query_qmd_http(
     query: str,
     qmd_endpoint: str | None = None,
@@ -259,6 +338,8 @@ def query_qmd_http(
     if not query.strip():
         return []
     url = cam_paths.qmd_url(qmd_endpoint)
+    if _is_qmd_cached_offline(url):
+        return []
     coll = cam_paths.qmd_collection(collection)
 
     parsed = urllib.parse.urlparse(url)
@@ -268,11 +349,12 @@ def query_qmd_http(
     if parsed.query:
         path = f"{path}?{parsed.query}"
 
-    # Fast TCP pre-check so offline QMD costs < 20ms on localhost
+    # Fast TCP pre-check (150ms cap) + 60s negative cache when QMD is offline
     try:
-        with socket.create_connection((host, port), timeout=min(timeout, 0.25)):
+        with socket.create_connection((host, port), timeout=min(timeout, QMD_CONNECT_TIMEOUT)):
             pass
     except OSError:
+        _mark_qmd_offline(url)
         return []
 
     headers = {
@@ -326,6 +408,7 @@ def query_qmd_http(
             session_id=sid,
         )
     except (OSError, http.client.HTTPException, ValueError):
+        _mark_qmd_offline(url)
         return []
 
     if not res:
