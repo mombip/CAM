@@ -8,7 +8,9 @@ Set `CAM_VAULT` (or pass `--vault`) to override the vault location.
 
 from __future__ import annotations
 
+import json
 import os
+import time
 from pathlib import Path
 
 DEFAULT_VAULT = "~/.cam"
@@ -67,3 +69,47 @@ def current_project(cwd: str | Path | None = None) -> str:
         if (parent / ".git").exists():
             return parent.name
     return base.name or "global"
+
+
+def record_hook_stat(event: str, now: float | None = None, window_sec: float = 120.0) -> None:
+    """Update local fail-safe counters in `state_dir()/hook_stats.json` (no note content stored).
+
+    Events: `"stop_prompt"` (Stop hook nudged agent) or `"save"` (`cam_save`/`cam_handoff`/vault edit).
+    """
+    ts = time.time() if now is None else float(now)
+    spath = state_dir() / "hook_stats.json"
+    data: dict[str, object] = {}
+    try:
+        raw = json.loads(spath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = raw
+    except (OSError, ValueError):
+        data = {}
+
+    stop_prompts = int(data.get("stop_prompts") or 0)
+    saves_after = int(data.get("saves_after_stop_prompt") or 0)
+    saves_spont = int(data.get("saves_spontaneous") or 0)
+    last_prompt = float(data.get("last_stop_prompt_ts") or 0.0)
+
+    if event == "stop_prompt":
+        stop_prompts += 1
+        last_prompt = ts
+    elif event == "save":
+        if last_prompt > 0.0 and 0.0 <= (ts - last_prompt) <= window_sec:
+            saves_after += 1
+        else:
+            saves_spont += 1
+    else:
+        return
+
+    payload = {
+        "stop_prompts": stop_prompts,
+        "saves_after_stop_prompt": saves_after,
+        "saves_spontaneous": saves_spont,
+        "last_stop_prompt_ts": last_prompt,
+    }
+    try:
+        spath.parent.mkdir(parents=True, exist_ok=True)
+        spath.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass

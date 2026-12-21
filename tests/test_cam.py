@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1216,6 +1217,148 @@ class TestDualAgentHooks(unittest.TestCase):
                     os.environ.pop("CAM_STATE_DIR", None)
                 else:
                     os.environ["CAM_STATE_DIR"] = old
+
+    def test_stop_hook_cooldown_thresholds_unique_paths_and_save_stats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / "global-cam"
+            repo = Path(tmp) / "app"
+            state = Path(tmp) / "state"
+            (repo / "pkg_a").mkdir(parents=True)
+            (repo / "pkg_b").mkdir(parents=True)
+            init_cam.init_vault(vault, git_init=False)
+
+            saved_env = {
+                k: os.environ.get(k)
+                for k in (
+                    "CAM_VAULT",
+                    "CAM_STATE_DIR",
+                    "CAM_STOP_COOLDOWN_SEC",
+                    "CAM_STOP_MIN_FILES",
+                    "CAM_STOP_MIN_MINUTES",
+                )
+            }
+            os.environ["CAM_VAULT"] = str(vault)
+            os.environ["CAM_STATE_DIR"] = str(state)
+            os.environ.pop("CAM_STOP_MIN_FILES", None)
+            os.environ.pop("CAM_STOP_MIN_MINUTES", None)
+            os.environ.pop("CAM_STOP_COOLDOWN_SEC", None)
+            try:
+                # 1. Spontaneous save before any Stop prompt increments saves_spontaneous
+                cam_mcp.record_memory_write()
+                stats = json.loads((state / "hook_stats.json").read_text(encoding="utf-8"))
+                self.assertEqual(stats["saves_spontaneous"], 1)
+                self.assertEqual(stats["saves_after_stop_prompt"], 0)
+                self.assertEqual(stats["stop_prompts"], 0)
+
+                # 2. First edit triggers concise Stop prompt; immediate follow-up edit suppressed by cooldown
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "cool-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "mod.py")},
+                    }
+                )
+                stop1 = self._run_hook({"hook_event_name": "Stop", "session_id": "cool-1", "cwd": str(repo)})
+                assert stop1 is not None
+                self.assertIn("root cause", stop1["reason"])
+                self.assertIn("never a progress report", stop1["reason"])
+
+                # Save right after Stop prompt increments saves_after_stop_prompt
+                cam_mcp.record_memory_write()
+                stats2 = json.loads((state / "hook_stats.json").read_text(encoding="utf-8"))
+                self.assertEqual(stats2["stop_prompts"], 1)
+                self.assertEqual(stats2["saves_after_stop_prompt"], 1)
+
+                # Another edit in same session during 600s cooldown is silenced
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "cool-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_b" / "mod.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "cool-1", "cwd": str(repo)})
+                )
+
+                # 3. CAM_STOP_MIN_FILES=2 accumulates across turns & counts distinct full paths with same basename
+                os.environ["CAM_STOP_MIN_FILES"] = "2"
+                os.environ["CAM_STOP_COOLDOWN_SEC"] = "0"
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "thresh-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "__init__.py")},
+                    }
+                )
+                # Below threshold -> silent, dirty marker preserved
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "thresh-1", "cwd": str(repo)})
+                )
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "thresh-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_b" / "__init__.py")},
+                    }
+                )
+                stop_thresh = self._run_hook(
+                    {"hook_event_name": "Stop", "session_id": "thresh-1", "cwd": str(repo)}
+                )
+                assert stop_thresh is not None
+                self.assertEqual(stop_thresh["decision"], "block")
+
+                # 4. CAM_STOP_MIN_MINUTES=5 (with MIN_FILES unset) gates by elapsed time
+                os.environ.pop("CAM_STOP_MIN_FILES", None)
+                os.environ["CAM_STOP_MIN_MINUTES"] = "5"
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "time-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "slow.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "time-1", "cwd": str(repo)})
+                )
+                with mock.patch("time.time", return_value=time.time() + 360.0):
+                    stop_time = self._run_hook(
+                        {"hook_event_name": "Stop", "session_id": "time-1", "cwd": str(repo)}
+                    )
+                assert stop_time is not None
+                self.assertEqual(stop_time["decision"], "block")
+
+                # 5. CAM_STOP_MIN_FILES=0 disables Stop checkpoint
+                os.environ["CAM_STOP_MIN_FILES"] = "0"
+                os.environ.pop("CAM_STOP_MIN_MINUTES", None)
+                self._run_hook(
+                    {
+                        "hook_event_name": "PostToolUse",
+                        "session_id": "off-1",
+                        "cwd": str(repo),
+                        "tool_name": "Edit",
+                        "tool_input": {"file_path": str(repo / "pkg_a" / "off.py")},
+                    }
+                )
+                self.assertIsNone(
+                    self._run_hook({"hook_event_name": "Stop", "session_id": "off-1", "cwd": str(repo)})
+                )
+            finally:
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
 
 
 class TestInstallCam(unittest.TestCase):

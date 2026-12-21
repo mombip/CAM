@@ -245,14 +245,16 @@ def _refresh_qmd_async() -> bool:
 
 def record_memory_write() -> None:
     """Record timestamp of last cam_save / cam_handoff so Stop hook skips redundant turns."""
+    now = time.time()
     try:
         sdir = cam_paths.state_dir()
         sdir.mkdir(parents=True, exist_ok=True)
         (sdir / "last_save.json").write_text(
-            json.dumps({"ts": time.time()}) + "\n", encoding="utf-8"
+            json.dumps({"ts": now}) + "\n", encoding="utf-8"
         )
     except OSError:
         pass
+    cam_paths.record_hook_stat("save", now=now)
 
 
 def _tool_result(text: str, is_error: bool = False) -> dict[str, Any]:
