@@ -59,12 +59,14 @@ def kebab(t) -> str:
 
 
 def load_vocab(vault: Path, path: str | None = None) -> dict:
-    tried = [Path(path)] if path else [vault / "_tags.json", vault / "tags.json",
-                                       Path(__file__).with_name("vocab-general.json")]
+    general = Path(__file__).resolve().with_name("vocab-general.json")
+    tried = [Path(path)] if path else [vault / "_tags.json", vault / "tags.json", general]
     p = next((x for x in tried if x.is_file()), None)
     if p is None:
         sys.exit(f"no vocabulary file: {', '.join(map(str, tried))}")
-    v = {**DEFAULTS, **json.loads(p.read_text(encoding="utf-8")), "path": str(p)}
+    # layered: defaults, then the general vocabulary for the keys a vault file leaves out, then the file itself
+    base = json.loads(general.read_text(encoding="utf-8")) if general.is_file() and general != p.resolve() else {}
+    v = {**DEFAULTS, **base, **json.loads(p.read_text(encoding="utf-8")), "path": str(p)}
     v["synonyms"] = {kebab(k): kebab(t) for k, t in v["synonyms"].items()}
     v["rev"] = defaultdict(list)  # tag -> its synonyms, for evidence
     for k, t in v["synonyms"].items():
@@ -223,7 +225,7 @@ def make_note(text: str, rel: str, v, bare: bool = False) -> dict | None:
     desc = meta.get("description")
     if not isinstance(desc, str) or not desc:
         h1 = re.search(r"^# (.+)", body, re.M)
-        summ = re.search(r"^## Summary[ \t]*\n(?:[ \t]*\n)*[ \t]*(?:[-*][ \t]+)?(.+)", body, re.M)
+        summ = re.search(r"^## Summary[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?:[-*][ \t]+)?(.+)", body, re.M)
         desc = " ".join(m.group(1).strip() for m in (h1, summ) if m)
     kws = as_list(meta.get(v["keywords_key"], [])) if v["keywords_key"] else []
     parent = re.sub(r"^\[\[|\]\]$", "", str(meta.get("parent") or "").strip()).split("|")[0].strip()
@@ -451,12 +453,14 @@ def vault_lock(vault: Path):
         key = hashlib.sha1(str(vault.resolve()).lower().encode()).hexdigest()[:16]
         with open(Path(tempfile.gettempdir()) / f"vault-tags-{key}.lock", "a+b") as f:
             while True:
-                try:
-                    f.seek(0)
-                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    pass
+                for tries in range(60):  # LK_LOCK itself retries for ~10 s: about 10 minutes in all
+                    try:
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError:
+                        if tries == 59:
+                            raise
             try:
                 yield
             finally:
@@ -478,7 +482,7 @@ def sync_index(path: Path, done: list[dict], v) -> bool:
     for e in done:
         rx = re.compile(rf"^(- \[\[{re.escape(Path(e['path']).stem)}\]\].*?)(?: \[([^\[\]]*)\])?([ \t]*\r?)$", re.M)
         if m := rx.search(text):
-            old = {*e["old"], *canon_list(e["old"], v), *e["new"]}
+            old = {*e["old"], *canon_list(e["old"], v), *e["new"]} - {e.get("project", "")}  # CAM appends the project
             items = e["new"] + [x.strip() for x in (m.group(2) or "").split(",") if x.strip() and x.strip() not in old]
             line = m.group(1) + (f" [{', '.join(items)}]" if items else "") + m.group(3)
             text = text[:m.start()] + line + text[m.end():]
@@ -488,13 +492,20 @@ def sync_index(path: Path, done: list[dict], v) -> bool:
 
 
 def git(vault: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(vault), *args], capture_output=True, text=True, check=False)
+    try:
+        return subprocess.run(["git", "-C", str(vault), *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", check=False)
+    except FileNotFoundError:  # no git: nothing to commit
+        return subprocess.CompletedProcess(args, 1, "", "git not found")
 
 
 def apply(vault: Path, plan: dict, v, commit: bool) -> str:
     done, skipped, files = [], [], []
+    if not plan["notes"]:
+        return "notes rewritten: 0 (empty plan)"
     with vault_lock(vault):
-        is_git = commit and git(vault, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
+        top = git(vault, "rev-parse", "--show-toplevel").stdout.strip() if commit else ""
+        is_git = bool(top) and Path(top).resolve() == vault.resolve()  # never commit into an enclosing repo
         planned = [e["path"] for e in plan["notes"]] + ["INDEX.md"] * bool(v["sync_index"] and (vault / "INDEX.md").is_file())
         if is_git and (dirty := git(vault, "status", "--porcelain", "--", *planned).stdout.strip()):
             # uncommitted edits in these files (memo's save never commits) get their own commit first, so that
@@ -517,14 +528,14 @@ def apply(vault: Path, plan: dict, v, commit: bool) -> str:
             new_text = rewrite(text, e["new"], e["to_keywords"], v["keywords_key"])
             if new_text != text:
                 write_atomic(p, new_text)
-                done.append(e)
+                done.append({**e, "project": str((fm["keys"].get("project") or (0, 0, ""))[2])})
                 files.append(e["path"])
         if done and v["sync_index"] and (vault / "INDEX.md").is_file() and sync_index(vault / "INDEX.md", done, v):
             files.append("INDEX.md")
         out = [f"notes rewritten: {len(done)}", *[f"skipped {x}" for x in skipped]]
         if commit and files:
             if not is_git:
-                out.append("not a git work tree: nothing committed")
+                out.append("the vault is not the top of a git work tree: nothing committed")
             else:
                 msg = f"tags: prune to {plan['cap']} per note ({len(done)} notes)"
                 for args in (("add", "--", *files), ("commit", "-q", "-m", msg, "--", *files)):
@@ -537,10 +548,16 @@ def apply(vault: Path, plan: dict, v, commit: bool) -> str:
 # --- new contexts: suggest and gaps -------------------------------------------------------------------------------
 
 def terms(text: str, name: str = "", exclude=frozenset()) -> dict[str, str]:
-    """Salient terms {stemmed key: kebab surface}: unigrams of >= 4 letters, and pairs of adjacent parts of a
-    note name (multi-word names); ticket keys, versions, paths, file names, stopwords and `exclude` filtered."""
+    """Salient terms {stemmed key: kebab surface}: hyphen or underscore compounds of the text (names of things),
+    unigrams of >= 4 letters, and pairs of adjacent parts of a note name (multi-word names); ticket keys,
+    versions, paths, file names, stopwords and `exclude` filtered."""
     out = {}
-    for w in re.findall(r"[a-z][a-z0-9]*", _NOISE.sub(" ", text).lower()):
+    clean = _NOISE.sub(" ", text).lower()
+    for w in re.findall(r"(?<![\w-])[a-z][a-z0-9]*(?:[-_][a-z][a-z0-9]*)+(?![\w-])", clean):  # named things:
+        parts = re.split(r"[-_]", w)  # pixel-utils, siemens_pure, io-client
+        if len(parts) <= 3 and not any(x in exclude for x in (w, w.replace("_", "-"))):
+            out.setdefault(" ".join(map(stem, parts)), w.replace("_", "-"))
+    for w in re.findall(r"[a-z][a-z0-9]*", clean):
         if len(w) >= 4 and w.isalpha() and w not in STOP and w not in exclude:
             out.setdefault(stem(w), w)
     parts = re.findall(r"[a-z0-9]+", _NOISE.sub(" ", name).lower())
@@ -551,9 +568,20 @@ def terms(text: str, name: str = "", exclude=frozenset()) -> dict[str, str]:
 
 
 def covered_words(notes: list[dict], v) -> set[str]:
-    tags = set(v["tags"]) | set(v["synonyms"]) | set(v["families"])
+    tags = set(v["tags"]) | set(v["synonyms"]) | set(v["families"]) | set(v["drop"]) | all_echoes(notes, v)
     tags |= {t for n in notes for t in canon_list(n["tags"], v)}
     return {w for t in tags for w in words(name_part(t, v))}
+
+
+def covered_names(notes: list[dict], v) -> set[str]:
+    """Whole tags and their name parts (`tool-git` -> also `git`), for compounds such as `io-client`."""
+    tags = set(v["tags"]) | set(v["synonyms"]) | set(v["drop"]) | {t for n in notes for t in canon_list(n["tags"], v)}
+    return tags | {name_part(t, v) for t in tags}
+
+
+def is_covered(key: str, surface: str, words_: set[str], names: set[str]) -> bool:
+    """A compound is covered only as a whole; a single word when a tag holds it."""
+    return surface in names if "-" in surface else all(w in words_ for w in key.split())
 
 
 def project_words(notes: list[dict]) -> set[str]:
@@ -561,7 +589,10 @@ def project_words(notes: list[dict]) -> set[str]:
 
 
 def note_terms(n: dict, exclude) -> dict[str, str]:
-    return terms(" ".join([n["name"].replace("-", " "), n["desc"], *n["keywords"]]), n["name"], exclude)
+    name = n["name"]
+    if n["type"] and name.startswith(n["type"] + "-"):  # CAM: the id prefix is the type, not a term
+        name = name[len(n["type"]) + 1:]
+    return terms(" ".join([name.replace("-", " "), n["desc"], *n["keywords"]]), name, exclude)
 
 
 def skip_context(n: dict) -> bool:
@@ -583,11 +614,11 @@ def suggest(notes: list[dict], v, text: str) -> dict:
             per_family[fam] += 1
     uncovered = []
     if len(picked) < 2:
-        exclude, cover = project_words(notes), covered_words(notes, v)
+        exclude, cover, names = project_words(notes), covered_words(notes, v), covered_names(notes, v)
         mine = terms(" ".join([draft["desc"], *draft["keywords"], draft["main"]]), draft["name"], exclude)
         seen = {n["rel"]: note_terms(n, exclude) for n in others}
         for key, surface in mine.items():
-            if all(w in cover for w in key.split()):
+            if is_covered(key, surface, cover, names):
                 continue
             hits = [rel for rel, ts in seen.items() if key in ts]
             if len(hits) >= 2:
@@ -597,27 +628,32 @@ def suggest(notes: list[dict], v, text: str) -> dict:
 
 
 def gaps(notes: list[dict], v, top: int = 20) -> list[dict]:
-    exclude, cover = project_words(notes), covered_words(notes, v)
+    exclude, cover, names = project_words(notes), covered_words(notes, v), covered_names(notes, v)
     by_term, surface = defaultdict(list), {}
     for n in notes:
         if skip_context(n):
             continue
         for key, s in note_terms(n, exclude).items():
-            if not all(w in cover for w in key.split()):
+            if not is_covered(key, s, cover, names):
                 by_term[key].append(n)
                 surface.setdefault(key, s)
     out = []
     for key, ns in by_term.items():
-        parents = {n["parent"] or n["name"] for n in ns}
-        if len(ns) >= 3 and (len(parents) >= 2 or len({n["project"] for n in ns}) >= 2):
-            out.append({"term": surface[key], "df": len(ns), "groups": len(parents),
+        parents = {n["parent"] for n in ns if n["parent"]}
+        projects = {n["project"] for n in ns if n["project"]}
+        if len(ns) >= 3 and (len(parents) >= 2 or len(projects) >= 2):
+            out.append({"term": surface[key], "df": len(ns), "groups": max(len(parents), len(projects)),
                         "examples": [n["rel"] for n in ns[:3]]})
-    return sorted(out, key=lambda x: (-x["df"], -x["groups"], x["term"]))[:top]
+    # names of things (compounds) first: a frequent plain word is more often prose than a new context
+    return sorted(out, key=lambda x: ("-" not in x["term"], -x["df"], -x["groups"], x["term"]))[:top]
 
 
 # --- command line -------------------------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # JSON and reports keep non-ASCII text, also on Windows pipes
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("audit", "plan", "apply", "suggest", "gaps"):
@@ -640,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(f"not a folder: {vault}")
     if a.cmd == "apply":
         plan = json.loads(a.plan.read_text(encoding="utf-8"))
-        vocab = a.vocab or (plan.get("vocab") if Path(plan.get("vocab", "")).is_file() else None)
+        vocab = a.vocab or (plan.get("vocab") if Path(plan.get("vocab") or "").is_file() else None)
         print(apply(vault, plan, load_vocab(vault, vocab), a.commit))
         return 0
     v = load_vocab(vault, a.vocab)
