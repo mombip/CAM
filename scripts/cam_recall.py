@@ -109,8 +109,9 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, object], str]:
         key, raw = stripped.split(":", 1)
         key = key.strip()
         raw = raw.strip()
-        if raw.startswith("[") and raw.endswith("]"):
-            inner = raw[1:-1].strip()
+        flow_match = re.match(r"^(\[[^\]]*\])\s*(?:#.*)?$", raw)
+        if flow_match:
+            inner = flow_match.group(1)[1:-1].strip()
             meta[key] = (
                 [x.strip().strip("'\"") for x in inner.split(",") if x.strip()] if inner else []
             )
@@ -206,7 +207,12 @@ def load_notes(cam_dir: Path) -> list[NoteDoc]:
     if not cam_dir.is_dir():
         return []
     vocab = cam_paths.load_tag_vocab(cam_dir)
-    families = {str(k).strip().lower() for k in (vocab.get("families") or {}) if str(k).strip()}
+    raw_families = vocab.get("families")
+    families = (
+        {str(k).strip().lower() for k in raw_families if str(k).strip()}
+        if isinstance(raw_families, dict)
+        else set()
+    )
     docs: list[NoteDoc] = []
     for path in sorted(cam_dir.glob("*.md")):
         if path.name in ("INDEX.md", "handoff-current.md"):
@@ -530,12 +536,13 @@ def recall(
         why = ", ".join(sorted(filter_tags)) or f"prefix:{prefix}"
         return [(d, why) for d in sliced]
 
-    patterns = [(t, _term_pattern(t)) for t in search_terms]
+    patterns = [(t, t.strip().lower(), _term_pattern(t)) for t in search_terms]
     n_docs = max(len(candidates), 1)
     avg_len = sum(max(len(d.body_text.split()), 1) for d in candidates) / n_docs
+    tags_sets = {d.note_id: set(d.tags) for d in candidates}
 
     dfs: list[int] = []
-    for _, pat in patterns:
+    for _, term_low, pat in patterns:
         df = sum(
             1
             for d in candidates
@@ -543,6 +550,7 @@ def recall(
             or pat.search(d.title.lower())
             or pat.search(d.meta_text)
             or pat.search(d.tags_text)
+            or term_low in tags_sets[d.note_id]
             or pat.search(d.body_text)
         )
         dfs.append(df)
@@ -555,14 +563,15 @@ def recall(
         distinct_total = 0.0
         matched: list[str] = []
         title_low = d.title.lower()
+        d_tags_set = tags_sets[d.note_id]
 
-        for (term, pat), df in zip(patterns, dfs):
+        for (term, term_low, pat), df in zip(patterns, dfs):
             if df == 0:
                 continue
             c_name = len(pat.findall(d.name_text))
             c_title = len(pat.findall(title_low))
             c_meta = len(pat.findall(d.meta_text))
-            c_tags = len(pat.findall(d.tags_text))
+            c_tags = max(len(pat.findall(d.tags_text)), 1 if term_low in d_tags_set else 0)
             c_body = len(pat.findall(d.body_text))
             tf = (
                 W_NAME * c_name

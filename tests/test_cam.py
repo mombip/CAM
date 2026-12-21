@@ -210,6 +210,78 @@ class TestInitAndValidateVault(unittest.TestCase):
             init_cam.init_vault(vault, force=True, git_init=False)
             self.assertEqual((cam_dir / "tags.json").read_text(encoding="utf-8"), custom)
 
+            # Standalone mode (cam_paths=None, no repo templates) must never write stub '{}'
+            standalone_vault = Path(tmp) / "standalone-cam"
+            with (
+                mock.patch.object(init_cam, "cam_paths", None),
+                mock.patch.object(init_cam, "REPO_ROOT", Path(tmp) / "no-repo"),
+            ):
+                init_cam.init_vault(standalone_vault, git_init=False)
+                self.assertFalse((standalone_vault / "tags.json").exists())
+                # Yet _load_vocab still reads an existing <vault>/tags.json when cam_paths is None
+                (standalone_vault / "tags.json").write_text(
+                    json.dumps({"cap": 2, "tags": {"custom": "test"}}), encoding="utf-8"
+                )
+                self.assertEqual(init_cam._load_vocab(standalone_vault).get("cap"), 2)
+
+    def test_init_vault_upgrade_commits_only_new_bootstrap_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            state = Path(tmp) / "state"
+            old_state = os.environ.get("CAM_STATE_DIR")
+            os.environ["CAM_STATE_DIR"] = str(state)
+            try:
+                init_cam.init_vault(vault, git_init=True)
+                # Simulate an older vault that lacked tags.json and has a manual Obsidian draft
+                (vault / "tags.json").unlink()
+                subprocess.run(
+                    ["git", "-C", str(vault), "rm", "-q", "tags.json"],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(vault),
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@localhost",
+                        "commit",
+                        "-q",
+                        "-m",
+                        "remove tags.json",
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                (vault / "manual-draft.md").write_text("# Uncommitted draft\n", encoding="utf-8")
+
+                init_cam.init_vault(vault, git_init=True)
+                self.assertTrue((vault / "tags.json").is_file())
+                committed = set(
+                    subprocess.run(
+                        ["git", "-C", str(vault), "show", "--name-only", "--pretty=format:", "HEAD"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.splitlines()
+                ) - {""}
+                self.assertEqual(committed, {"tags.json"})
+                status = subprocess.run(
+                    ["git", "-C", str(vault), "status", "--porcelain"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertIn("?? manual-draft.md", status)
+            finally:
+                if old_state is None:
+                    os.environ.pop("CAM_STATE_DIR", None)
+                else:
+                    os.environ["CAM_STATE_DIR"] = old_state
+
     def test_create_note_and_cross_links_validate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = Path(tmp) / ".cam"
@@ -642,6 +714,72 @@ class TestInitAndValidateVault(unittest.TestCase):
             )
             self.assertEqual(validate_cam.collect_tag_warnings(vault), [])
 
+            # Test block-list tags, uppercase, duplicates, drop-list, synonym, umbrella, project echo, and inline comments
+            vocab["tags"]["tools"] = "Allowed standalone umbrella"
+            vocab["umbrellas"]["git-stuff"] = "git"  # missing trailing '-' must still normalize to 'git-'
+            (vault / "tags.json").write_text(json.dumps(vocab, indent=2) + "\n", encoding="utf-8")
+            edge_note = vault / "con-edge-tags.md"
+            edge_note.write_text(
+                "---\n"
+                "id: con-edge-tags\n"
+                "project: billing\n"
+                "tags:\n"
+                "  - Testing\n"
+                "  - testing\n"
+                "  - claude-import\n"
+                "  - tests\n"
+                "  - tools\n"
+                "  - tool-git\n"
+                "  - git-stuff\n"
+                "  - github\n"
+                "  - billing\n"
+                "links: []\n"
+                "source_files: []\n"
+                "updated: 2026-12-21\n"
+                "---\n\n"
+                "# Edge Tags\n",
+                encoding="utf-8",
+            )
+            edge_warns = "\n".join(validate_cam.collect_tag_warnings(vault))
+            self.assertIn("lowercase kebab-case", edge_warns)
+            self.assertIn("duplicate tag 'testing'", edge_warns)
+            self.assertIn("disallowed tag 'claude-import'", edge_warns)
+            self.assertIn("synonym for 'testing'", edge_warns)
+            self.assertIn("redundant umbrella tag 'tools'", edge_warns)
+            self.assertNotIn("redundant umbrella tag 'git-stuff'", edge_warns)
+            self.assertIn("echoes note project 'billing'", edge_warns)
+
+            # Inline '# comment' after YAML flow list parses cleanly in both validate_cam and cam_recall
+            comment_note = vault / "con-inline-comment.md"
+            comment_note.write_text(
+                "---\n"
+                "id: con-inline-comment\n"
+                "project: global\n"
+                "tags: [storage, database]  # inline comment\n"
+                "links: []\n"
+                "source_files: []\n"
+                "updated: 2026-12-21\n"
+                "---\n\n"
+                "# Inline Comment\n",
+                encoding="utf-8",
+            )
+            edge_note.unlink()
+            self.assertEqual(validate_cam.collect_tag_warnings(vault), [])
+            loaded_docs = {d.note_id: d for d in cam_recall.load_notes(vault)}
+            self.assertEqual(loaded_docs["con-inline-comment"].tags, ["storage", "database"])
+
+            # Invalid JSON or wrong container types in tags.json warn cleanly without crashing
+            (vault / "tags.json").write_text("{bad json", encoding="utf-8")
+            bad_json_warns = "\n".join(validate_cam.collect_tag_warnings(vault))
+            self.assertIn("invalid JSON", bad_json_warns)
+
+            (vault / "tags.json").write_text(
+                json.dumps({"synonyms": ["tests"], "type_aliases": {"con": "convention"}}),
+                encoding="utf-8",
+            )
+            bad_type_warns = "\n".join(validate_cam.collect_tag_warnings(vault))
+            self.assertIn("'synonyms' must be a JSON object", bad_type_warns)
+
 
 class TestRecallAndQmdHybridFusion(unittest.TestCase):
     def test_cross_project_bm25_project_boost_and_one_hop_links(self) -> None:
@@ -1018,6 +1156,20 @@ class TestRecallAndQmdHybridFusion(unittest.TestCase):
                 [d.note_id for d, _ in cam_recall.recall(vault, query="ci-cd", limit=6, use_qmd=False)],
                 ["con-release-flow"],
             )
+            # Atomic full family-tag queries and exact terms also match cleanly
+            self.assertEqual(
+                [d.note_id for d, _ in cam_recall.recall(vault, query="tool-pytest", limit=6, use_qmd=False)],
+                ["con-commit-hooks"],
+            )
+            self.assertEqual(
+                [
+                    d.note_id
+                    for d, _ in cam_recall.recall(
+                        vault, terms=["practise-small-commits"], limit=6, use_qmd=False
+                    )
+                ],
+                ["con-release-flow"],
+            )
 
             # Exact --tags filtering matches ONLY full tag strings
             self.assertEqual(
@@ -1279,6 +1431,27 @@ class TestCamMcpServer(unittest.TestCase):
                 )
                 self.assertIn("tags: [practise-tdd, testing]", p_custom.read_text(encoding="utf-8"))
                 self.assertTrue(any("capped tags to 2" in w for w in warns))
+
+                # Comma-joined, quoted, bracketed, and slash-separated tags normalize safely before rules
+                res_messy = cam_mcp.call_tool(
+                    "cam_save",
+                    {
+                        "note_id": "dec-messy-tags",
+                        "summary": "Handles messy LLM tag strings.",
+                        "tags": ['"decision"', "ci/cd, [tool_git], security"],
+                        "body": "# Messy Tags\n\n- Normalized cleanly.\n",
+                    },
+                )
+                self.assertFalse(res_messy["isError"])
+                messy_txt = (vault / "dec-messy-tags.md").read_text(encoding="utf-8")
+                self.assertIn("tags: [ci-cd, tool-git]", messy_txt)
+                self.assertIn("type-echo", res_messy["content"][0]["text"])
+                self.assertIn("capped tags to 2", res_messy["content"][0]["text"])
+
+                # cam_get can read tags.json directly
+                get_vocab = cam_mcp.call_tool("cam_get", {"note_id": "tags.json"})
+                self.assertFalse(get_vocab["isError"])
+                self.assertIn('"cap": 2', get_vocab["content"][0]["text"])
             finally:
                 if old_vault is None:
                     os.environ.pop("CAM_VAULT", None)
@@ -1331,6 +1504,7 @@ class TestDualAgentHooks(unittest.TestCase):
                 for safe_cmd in (
                     f'rg -n "^tags:.*auth" {vault}',
                     f"ls -la {vault}/INDEX.md",
+                    f"cat {vault}/tags.json",
                     "Get-ChildItem -Recurse -Exclude .cam",
                     'dir="~/.cam"',
                 ):
@@ -1685,6 +1859,7 @@ class TestInstallCam(unittest.TestCase):
             global_vault = fake_home / ".cam"
             self.assertTrue((global_vault / "INDEX.md").is_file())
             self.assertTrue((global_vault / "handoff-current.md").is_file())
+            self.assertTrue((global_vault / "tags.json").is_file())
             self.assertEqual(validate_cam.validate_vault(global_vault), [])
 
             ag_dir = fake_home / ".gemini" / "config" / "plugins" / "cam"

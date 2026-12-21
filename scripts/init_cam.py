@@ -102,13 +102,13 @@ def _default_vault_path() -> Path:
     return Path("~/.cam").expanduser().resolve()
 
 
-def _load_default_tags_json() -> str:
+def _load_default_tags_json() -> str | None:
     if cam_paths is not None and hasattr(cam_paths, "default_tag_vocab_text"):
         return cam_paths.default_tag_vocab_text()
     tpl = REPO_ROOT / "templates" / "tags.json"
     if tpl.is_file():
         return tpl.read_text(encoding="utf-8")
-    return "{}\n"
+    return None
 
 
 def _load_template(filename: str, fallback: str) -> str:
@@ -128,6 +128,7 @@ def init_vault(
     cam_dir.mkdir(parents=True, exist_ok=True)
 
     actions: list[str] = []
+    written_paths: list[Path] = []
     files = {
         "INDEX.md": _load_template("INDEX.md", FALLBACK_INDEX_MD),
         "handoff-current.md": _load_template("handoff-current.md", FALLBACK_HANDOFF_MD),
@@ -139,31 +140,42 @@ def init_vault(
             actions.append(f"kept existing {dest}")
             continue
         dest.write_text(content, encoding="utf-8", newline="\n")
+        written_paths.append(dest)
         actions.append(f"wrote {dest}")
 
     gitignore_path = cam_dir / ".gitignore"
     if not gitignore_path.exists():
         gitignore_path.write_text(VAULT_GITIGNORE, encoding="utf-8", newline="\n")
+        written_paths.append(gitignore_path)
         actions.append(f"wrote {gitignore_path}")
 
     gitattr_path = cam_dir / ".gitattributes"
     if not gitattr_path.exists():
         gitattr_path.write_text(VAULT_GITATTRIBUTES, encoding="utf-8", newline="\n")
+        written_paths.append(gitattr_path)
         actions.append(f"wrote {gitattr_path}")
 
     tags_vocab_path = cam_dir / "tags.json"
     if not tags_vocab_path.exists():
-        tags_vocab_path.write_text(_load_default_tags_json(), encoding="utf-8", newline="\n")
-        actions.append(f"wrote {tags_vocab_path}")
+        default_tags_text = _load_default_tags_json()
+        if default_tags_text is not None:
+            tags_vocab_path.write_text(default_tags_text, encoding="utf-8", newline="\n")
+            written_paths.append(tags_vocab_path)
+            actions.append(f"wrote {tags_vocab_path}")
 
     if git_init:
         if cam_git is not None:
             ok, msg = cam_git.ensure_git_repo(cam_dir)
-            if ok and "initialized" in msg:
+            newly_inited = ok and "initialized" in msg
+            if newly_inited:
                 actions.append(msg)
-            committed, _ = cam_git.auto_commit(cam_dir, "cam: initialize memory vault")
-            if committed:
-                actions.append(f"committed initial vault snapshot in {cam_dir}")
+            commit_paths = None if newly_inited else written_paths
+            if commit_paths is None or commit_paths:
+                committed, _ = cam_git.auto_commit(
+                    cam_dir, "cam: initialize memory vault", paths=commit_paths
+                )
+                if committed:
+                    actions.append(f"committed initial vault snapshot in {cam_dir}")
         elif not (cam_dir / ".git").exists():
             git_bin = shutil.which("git")
             if git_bin:
@@ -196,29 +208,41 @@ DEFAULT_MAX_PER_FAMILY = 2
 def _load_vocab(cam_dir: Path | None) -> dict:
     if cam_paths is not None and hasattr(cam_paths, "load_tag_vocab"):
         return cam_paths.load_tag_vocab(cam_dir)
+    import json  # noqa: PLC0415
+
+    merged: dict = {}
     tpl = REPO_ROOT / "templates" / "tags.json"
     if tpl.is_file():
         try:
-            import json  # noqa: PLC0415
-
             data = json.loads(tpl.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                return data
+                merged.update(data)
         except (OSError, ValueError):
             pass
-    return {}
+    if cam_dir is not None:
+        vfile = Path(cam_dir) / "tags.json"
+        if vfile.is_file():
+            try:
+                user_data = json.loads(vfile.read_text(encoding="utf-8"))
+                if isinstance(user_data, dict):
+                    merged.update(user_data)
+            except (OSError, ValueError):
+                pass
+    return merged
 
 
 def _clean_tags(tags: list[str] | None) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw in tags or []:
-        val = str(raw).strip().lstrip("#").strip().lower()
-        val = re.sub(r"[\s_]+", "-", val)
-        val = re.sub(r"-{2,}", "-", val).strip("-")
-        if val and val not in seen:
-            seen.add(val)
-            out.append(val)
+        for chunk in str(raw).split(","):
+            val = chunk.strip().strip("[]'\"`").strip().lstrip("#").strip().lower()
+            val = re.sub(r"[\s_/:]+", "-", val)
+            val = re.sub(r"[^a-z0-9-]+", "-", val)
+            val = re.sub(r"-{2,}", "-", val).strip("-")
+            if val and val not in seen:
+                seen.add(val)
+                out.append(val)
     return out
 
 
@@ -242,26 +266,45 @@ def _apply_tag_hygiene(
     except (TypeError, ValueError):
         max_per_family = DEFAULT_MAX_PER_FAMILY
 
-    families = {str(k).strip().lower() for k in (vocab.get("families") or {}) if str(k).strip()}
-    synonyms = {
-        str(k).strip().lower(): str(v).strip().lower()
-        for k, v in (vocab.get("synonyms") or {}).items()
-        if str(k).strip() and str(v).strip()
-    }
-    drop_set = {str(x).strip().lower() for x in (vocab.get("drop") or []) if str(x).strip()}
-    type_aliases_map = vocab.get("type_aliases") or {}
-    type_echoes = {
-        str(x).strip().lower()
-        for x in (type_aliases_map.get(prefix) or [])
-        if str(x).strip()
-    }
+    raw_families = vocab.get("families")
+    families = (
+        {str(k).strip().lower() for k in raw_families if str(k).strip()}
+        if isinstance(raw_families, dict)
+        else set()
+    )
+    raw_synonyms = vocab.get("synonyms")
+    synonyms = (
+        {
+            str(k).strip().lower(): str(v).strip().lower()
+            for k, v in raw_synonyms.items()
+            if str(k).strip() and str(v).strip()
+        }
+        if isinstance(raw_synonyms, dict)
+        else {}
+    )
+    raw_drop = vocab.get("drop")
+    drop_set = (
+        {str(x).strip().lower() for x in raw_drop if str(x).strip()}
+        if isinstance(raw_drop, list)
+        else set()
+    )
+    raw_type_aliases = vocab.get("type_aliases")
+    alias_entries = raw_type_aliases.get(prefix) if isinstance(raw_type_aliases, dict) else None
+    type_echoes = (
+        {str(x).strip().lower() for x in alias_entries if str(x).strip()}
+        if isinstance(alias_entries, list)
+        else set()
+    )
     if prefix:
         type_echoes.add(prefix)
-    umbrellas = {
-        str(k).strip().lower(): str(v).strip().lower()
-        for k, v in (vocab.get("umbrellas") or {}).items()
-        if str(k).strip() and str(v).strip()
-    }
+    raw_umbrellas = vocab.get("umbrellas")
+    umbrellas: dict[str, str] = {}
+    if isinstance(raw_umbrellas, dict):
+        for k, v in raw_umbrellas.items():
+            kk = str(k).strip().lower()
+            vv = str(v).strip().lower()
+            if kk and vv:
+                umbrellas[kk] = vv if vv.endswith("-") else f"{vv}-"
 
     # 1. Canonicalize via synonyms and deduplicate preserving order
     canonical: list[str] = []

@@ -349,8 +349,8 @@ every `cam_save` / `cam_handoff` once `origin` is configured.)*
 
 ### `~/.cam/INDEX.md` (Strictly < 100 Lines)
 ```markdown
-- [[con-error-handling]] — Always return typed domain errors at module boundaries. [conventions, errors]
-- [[dec-storage-engine]] — Chose embedded SQLite over external DB [decision, storage, web-api]
+- [[con-error-handling]] — Always return typed domain errors at module boundaries. [errors, coding-error-handling]
+- [[dec-storage-engine]] — Chose embedded SQLite over external DB [storage, database, web-api]
 ```
 
 ### `~/.cam/handoff-current.md` (Strictly < 60 Lines)

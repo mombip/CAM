@@ -90,15 +90,15 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "cam_get",
         "description": (
-            "Read one specific note from the CAM vault (~/.cam/) by note ID "
-            "(e.g. 'arch-auth-flow', '[[arch-auth-flow]]', 'INDEX.md', or 'handoff-current.md')."
+            "Read one specific note or vault file from the CAM vault (~/.cam/) by note ID "
+            "(e.g. 'arch-auth-flow', '[[arch-auth-flow]]', 'INDEX.md', 'handoff-current.md', or 'tags.json')."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "note_id": {
                     "type": "string",
-                    "description": "Note ID, [[note-id]], 'INDEX.md', or 'handoff-current.md'.",
+                    "description": "Note ID, [[note-id]], 'INDEX.md', 'handoff-current.md', or 'tags.json'.",
                 }
             },
             "required": ["note_id"],
@@ -210,6 +210,8 @@ def _resolve_note_path(vault: Path, raw_id: str) -> Path | None:
         name = "INDEX.md"
     elif cleaned in ("handoff-current", "handoff-current.md"):
         name = "handoff-current.md"
+    elif cleaned in ("tags", "tags.json"):
+        name = "tags.json"
     else:
         stem = cleaned[:-3] if cleaned.endswith(".md") else cleaned
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", stem):
