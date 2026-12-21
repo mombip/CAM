@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
-  "cap": 4,
+  "cap": 6,
+  "max_per_family": 3,
   "keywords_key": null,
   "exclude_paths": [
     "INDEX.md",
@@ -76,7 +77,6 @@
     "ci": "ci-cd",
     "cd": "ci-cd",
     "cicd": "ci-cd",
-    "db": "database",
     "sql": "database",
     "perf": "performance",
     "sec": "security",
@@ -87,7 +87,7 @@
     "deploy": "deployment",
     "doc": "docs",
     "documentation": "docs",
-    "ui": "frontend",
+    "web-ui": "frontend",
     "async": "concurrency",
     "locks": "concurrency",
     "threading": "concurrency",
@@ -130,6 +130,6 @@
     "general",
     "notes"
   ],
-  "family_min_df": 3,
+  "family_min_df": 2,
   "sync_index": true
 }

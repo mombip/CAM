@@ -27,8 +27,8 @@ import cam_paths  # noqa: E402
 INDEX_MAX_LINES = 99
 HANDOFF_MAX_LINES = 59
 NOTE_MAX_LINES = 79
-DEFAULT_TAG_CAP = 4
-DEFAULT_MAX_PER_FAMILY = 2
+DEFAULT_TAG_CAP = 6
+DEFAULT_MAX_PER_FAMILY = 3
 
 VALID_PREFIXES = ("arch-", "dec-", "con-", "bug-", "dom-")
 NOTE_ID_RE = re.compile(r"^(arch|dec|con|bug|dom)-[a-z0-9]+(?:-[a-z0-9]+)*$")

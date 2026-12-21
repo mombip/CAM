@@ -146,9 +146,11 @@ synonyms, acronyms, and non-English query terms (omitted when empty).
 Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
 `templates/tags.json` when missing):
 
-- **Budget:** At most **4 tags** (`cap` in `tags.json`) per note, and at most
-  **2 tags from the same family**. Pick only areas, kinds, or entities an agent
-  filters by (`--tags` / `tags:`).
+- **Budget & Content Grounding:** At most **6 tags** (`cap` in `tags.json`,
+  typically 2–4) per note, and at most **3 tags from the same family**
+  (`max_per_family`). Every tag **must** reflect actual subject matter in the
+  note's content — pick only areas, kinds, or entities discussed in the file
+  that an agent filters by (`--tags` / `tags:`).
 - **Names:** Lowercase kebab-case — either a bare area tag from `tags.json`
   (e.g. `auth`, `testing`, `security`) or `<family>-<name>` using one of the 13
   families (plus any domain families declared in `tags.json`):
@@ -172,8 +174,9 @@ Follow the vault vocabulary in `~/.cam/tags.json` (initialized from
   their name part only (`tool-git` → `git`) so generic family prefixes do not
   flood search, while `--tags` / `tags:` filtering remains exact on full tags.
 - **New tags:** Only add a new tag to `~/.cam/tags.json` when no existing tag
-  fits **and** it applies to at least 3 notes across at least 2 projects; give
-  it a one-line meaning and propose it to the user before adding.
+  fits **and** it applies to at least 2–3 notes (preferring reusable cross-note
+  topics over one-off terms); give it a one-line meaning and propose it to the
+  user before adding.
 - **Tag hygiene CLI (`cam_tags.py`, Python 3.10+):** Zero-dependency tool with
   `audit`, `plan`, `apply`, `suggest`, and `gaps` (bundled at
   `scripts/cam_tags.py`, `~/.claude/plugins/cam/scripts/cam_tags.py`,

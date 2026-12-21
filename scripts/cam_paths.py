@@ -21,7 +21,8 @@ DEFAULT_QMD_COLLECTION = "cam"
 
 DEFAULT_TAG_VOCAB: dict[str, Any] = {
     "schema_version": 1,
-    "cap": 4,
+    "cap": 6,
+    "max_per_family": 3,
     "keywords_key": None,
     "exclude_paths": ["INDEX.md", "handoff-current.md"],
     "main_text_ends_at": ["References", "Relevant Links"],
@@ -84,7 +85,6 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
         "ci": "ci-cd",
         "cd": "ci-cd",
         "cicd": "ci-cd",
-        "db": "database",
         "sql": "database",
         "perf": "performance",
         "sec": "security",
@@ -95,7 +95,7 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
         "deploy": "deployment",
         "doc": "docs",
         "documentation": "docs",
-        "ui": "frontend",
+        "web-ui": "frontend",
         "async": "concurrency",
         "locks": "concurrency",
         "threading": "concurrency",
@@ -138,7 +138,7 @@ DEFAULT_TAG_VOCAB: dict[str, Any] = {
         "general",
         "notes",
     ],
-    "family_min_df": 3,
+    "family_min_df": 2,
     "sync_index": True,
 }
 

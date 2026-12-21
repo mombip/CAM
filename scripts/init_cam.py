@@ -201,8 +201,8 @@ def init_vault(
 PLACEHOLDER_LINKS = frozenset({"note-id", "related-note-id"})
 
 
-DEFAULT_TAG_CAP = 4
-DEFAULT_MAX_PER_FAMILY = 2
+DEFAULT_TAG_CAP = 6
+DEFAULT_MAX_PER_FAMILY = 3
 
 
 def _load_vocab(cam_dir: Path | None) -> dict:

@@ -9,7 +9,7 @@ Usage:
   python3 tags.py gaps    VAULT [--vocab FILE] [--json]         terms of many notes that no tag covers
 
 Vocabulary: --vocab, else VAULT/_tags.json, else VAULT/tags.json, else vocab-general.json beside this file.
-Rules: at most `cap` tags per note and at most 2 of one family (`family-name`); never the note's type or its
+Rules: at most `cap` tags per note and at most `max_per_family` (default 3) of one family (`family-name`); never the note's type or its
 aliases, a `drop` entry, an umbrella whose family is present or a bare family word; a tag in fewer than
 `family_min_df` notes leaves (entity family members become keywords, the family prefix stripped); over the
 cap the tags with the most evidence in the note stay; a note never loses its last tag.
@@ -29,12 +29,12 @@ from itertools import pairwise
 from pathlib import Path
 from statistics import median
 
-DEFAULTS = {"schema_version": 1, "cap": 4, "keywords_key": None, "type_from": "prefix",
+DEFAULTS = {"schema_version": 1, "cap": 6, "max_per_family": 3, "keywords_key": None, "type_from": "prefix",
             "main_text_ends_at": ["References", "Relevant Links"], "exclude_paths": [], "sync_index": False,
-            "family_min_df": 3, "type_aliases": {}, "families": {}, "entity_families": [], "tags": {},
+            "family_min_df": 2, "type_aliases": {}, "families": {}, "entity_families": [], "tags": {},
             "synonyms": {}, "umbrellas": {}, "drop": []}
 WEIGHTS = (("name", 3.0), ("description", 2.0), ("keywords", 1.5), ("main", 1.0))
-FAMILY_MAX = 2
+FAMILY_MAX = 3
 THIN_WORDS = 60
 _KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ \t]+(.*))?$")
 _YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null"}
@@ -301,6 +301,7 @@ def prune(note: dict, tags: list[str], df: Counter, total: int, v, cap: int) -> 
     for t in keep:
         e = evidence(note, t, v)[0]
         ranked.append((e + (1.0 if 3 <= df[t] <= 0.15 * total else 0.0), e, t))
+    max_fam = max(1, int(v.get("max_per_family") or FAMILY_MAX))
     new, per_family = [], Counter()
     for score, e, t in sorted(ranked, key=lambda x: (-x[0], keep.index(x[2]))):
         fam = family(t, v)
@@ -308,8 +309,8 @@ def prune(note: dict, tags: list[str], df: Counter, total: int, v, cap: int) -> 
             demote(t, "no evidence in a short main text")
         elif len(new) >= cap:
             demote(t, f"over the cap of {cap} (score {score:g})")
-        elif fam and per_family[fam] >= FAMILY_MAX:
-            demote(t, f"more than {FAMILY_MAX} {fam}- tags")
+        elif fam and per_family[fam] >= max_fam:
+            demote(t, f"more than {max_fam} {fam}- tags")
         else:
             new.append(t)
             per_family[fam] += 1
@@ -452,15 +453,14 @@ def vault_lock(vault: Path):
         import msvcrt
         key = hashlib.sha1(str(vault.resolve()).lower().encode()).hexdigest()[:16]
         with open(Path(tempfile.gettempdir()) / f"vault-tags-{key}.lock", "a+b") as f:
-            while True:
-                for tries in range(60):  # LK_LOCK itself retries for ~10 s: about 10 minutes in all
-                    try:
-                        f.seek(0)
-                        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-                        break
-                    except OSError:
-                        if tries == 59:
-                            raise
+            for tries in range(60):  # LK_LOCK itself retries for ~10 s: about 10 minutes in all
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    if tries == 59:
+                        raise
             try:
                 yield
             finally:
@@ -492,9 +492,10 @@ def sync_index(path: Path, done: list[dict], v) -> bool:
 
 
 def git(vault: Path, *args: str) -> subprocess.CompletedProcess:
+    kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
     try:
         return subprocess.run(["git", "-C", str(vault), *args], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", check=False)
+                              errors="replace", check=False, **kw)
     except FileNotFoundError:  # no git: nothing to commit
         return subprocess.CompletedProcess(args, 1, "", "git not found")
 
@@ -606,10 +607,11 @@ def suggest(notes: list[dict], v, text: str) -> dict:
     pool = {t for t in v["tags"] if t not in v["drop"]}
     pool |= {t for n in notes for t in canon_list(n["tags"], v) if family(t, v)}
     ranked = sorted(((*evidence(draft, t, v), t) for t in pool), key=lambda x: (-x[0], x[2]))
+    max_fam = max(1, int(v.get("max_per_family") or FAMILY_MAX))
     picked, per_family = [], Counter()
     for score, hits, t in ranked:
         fam = family(t, v)
-        if score > 0 and len(picked) < v["cap"] and not (fam and per_family[fam] >= FAMILY_MAX):
+        if score > 0 and len(picked) < v["cap"] and not (fam and per_family[fam] >= max_fam):
             picked.append({"tag": t, "score": score, "evidence": hits})
             per_family[fam] += 1
     uncovered = []

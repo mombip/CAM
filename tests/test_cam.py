@@ -148,6 +148,7 @@ class TestRepoManifestsAndSync(unittest.TestCase):
         expected_keys = {
             "schema_version",
             "cap",
+            "max_per_family",
             "keywords_key",
             "exclude_paths",
             "main_text_ends_at",
@@ -163,13 +164,16 @@ class TestRepoManifestsAndSync(unittest.TestCase):
             "sync_index",
         }
         self.assertEqual(set(vocab.keys()), expected_keys)
-        self.assertEqual(vocab["cap"], 4)
+        self.assertEqual(vocab["cap"], 6)
+        self.assertEqual(vocab["max_per_family"], 3)
         self.assertIsNone(vocab["keywords_key"])
         self.assertEqual(vocab["exclude_paths"], ["INDEX.md", "handoff-current.md"])
         self.assertEqual(vocab["main_text_ends_at"], ["References", "Relevant Links"])
         self.assertEqual(vocab["type_from"], "prefix")
-        self.assertEqual(vocab["family_min_df"], 3)
+        self.assertEqual(vocab["family_min_df"], 2)
         self.assertTrue(vocab["sync_index"])
+        self.assertNotIn("db", vocab["synonyms"])
+        self.assertNotIn("ui", vocab["synonyms"])
         expected_families = {
             "tool",
             "service",
@@ -668,13 +672,13 @@ class TestInitAndValidateVault(unittest.TestCase):
             vault = Path(tmp) / ".cam"
             init_cam.init_vault(vault, git_init=False)
 
-            # Hand-crafted note with over-cap, type echo, bare family word, unknown tag, and >2 in family
+            # Hand-crafted note with over-cap (>6), type echo, bare family word, unknown tag, and >3 in family
             note = vault / "dec-tag-audit.md"
             note.write_text(
                 "---\n"
                 "id: dec-tag-audit\n"
                 "project: global\n"
-                "tags: [decision, pitfall, mystery-tag, tool-git, tool-uv, tool-pytest]\n"
+                "tags: [decision, pitfall, mystery-tag, tool-git, tool-uv, tool-pytest, tool-ruff]\n"
                 "links: []\n"
                 "source_files: []\n"
                 "updated: 2026-12-21\n"
@@ -694,11 +698,11 @@ class TestInitAndValidateVault(unittest.TestCase):
 
             warnings = validate_cam.collect_tag_warnings(vault)
             joined = "\n".join(warnings)
-            self.assertIn("exceeds cap of 4", joined)
+            self.assertIn("exceeds cap of 6", joined)
             self.assertIn("echoes note prefix 'dec-'", joined)
             self.assertIn("bare family tag 'pitfall'", joined)
             self.assertIn("unknown tag 'mystery-tag'", joined)
-            self.assertIn("3 tags in family 'tool-' (max 2)", joined)
+            self.assertIn("4 tags in family 'tool-' (max 3)", joined)
 
             # Default CLI exits 0 while printing warnings to stderr
             proc_default = subprocess.run(
@@ -1429,10 +1433,12 @@ class TestCamMcpServer(unittest.TestCase):
                             "tools",             # umbrella with tool-* present -> dropped
                             "tool-git",          # tool #1 (kept)
                             "tool-pytest",       # tool #2 (kept)
-                            "tool-uv",           # tool #3 -> over max 2/family (dropped)
-                            "tests",             # synonym -> testing (kept, #3)
-                            "security",          # kept (#4)
-                            "performance",       # over CAP=4 -> dropped
+                            "tool-uv",           # tool #3 (kept)
+                            "tool-ruff",         # tool #4 -> over max 3/family (dropped)
+                            "tests",             # synonym -> testing (kept, #4)
+                            "security",          # kept (#5)
+                            "caching",           # kept (#6)
+                            "performance",       # over CAP=6 -> dropped
                         ],
                         "body": "# Tag Hygiene\n\n- Keep tags crisp.\n",
                     },
@@ -1441,11 +1447,11 @@ class TestCamMcpServer(unittest.TestCase):
                 reply = res["content"][0]["text"]
                 self.assertIn("type-echo", reply)
                 self.assertIn("bare family", reply)
-                self.assertIn("max 2 per family", reply)
-                self.assertIn("capped tags to 4", reply)
+                self.assertIn("max 3 per family", reply)
+                self.assertIn("capped tags to 6", reply)
 
                 saved_txt = (vault / "dec-tag-hygiene.md").read_text(encoding="utf-8")
-                self.assertIn("tags: [tool-git, tool-pytest, testing, security]", saved_txt)
+                self.assertIn("tags: [tool-git, tool-pytest, tool-uv, testing, security, caching]", saved_txt)
                 # Legacy note untouched
                 self.assertEqual(legacy.read_text(encoding="utf-8"), legacy_content)
 
@@ -2317,23 +2323,32 @@ class TestCamTagsTool(unittest.TestCase):
     def test_plan_fallback_vocab_rules_cap_family_limit_and_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             vault = self._make_cam_vault(Path(tmp), with_vocab=False)
-            # Exercises FAMILY_MAX=2 (3 module-* tags before cap is reached) AND project_echo kept & reported
+            # Exercises FAMILY_MAX=3 (4 module-* tags before cap is reached) AND project_echo kept & reported
+            for idx_d in range(2):
+                self._write_cam_note(
+                    vault,
+                    f"con-delta-{idx_d}",
+                    ["module-delta"],
+                    title=f"Delta {idx_d}",
+                    summary="Delta module setup.",
+                    block_list=False,
+                )
             self._write_cam_note(
                 vault,
                 "arch-family-and-echo",
-                ["testing", "module-alpha", "module-beta", "module-gamma", "shop"],
+                ["testing", "module-alpha", "module-beta", "module-delta", "module-gamma", "shop"],
                 title="Family And Echo",
-                summary="Testing alpha, beta, and gamma modules.",
+                summary="Testing alpha, beta, delta, and gamma modules.",
                 project="shop",
                 block_list=False,
             )
-            # Exercises total CAP=4 drop + missing_from_body on demoted entity tag
+            # Exercises total CAP=6 drop + missing_from_body on demoted entity tag
             self._write_cam_note(
                 vault,
                 "arch-over-cap",
-                ["testing", "caching", "security", "api", "module-gamma"],
+                ["testing", "caching", "security", "api", "cli", "build", "module-gamma"],
                 title="Over Cap",
-                summary="Testing caching, security, and api endpoints.",
+                summary="Testing caching, security, api, cli, and build endpoints.",
                 block_list=False,
             )
             # Type echo, bare family word, umbrella, drop list, synonym, entity vs kind min_df
@@ -2355,11 +2370,11 @@ class TestCamTagsTool(unittest.TestCase):
                 summary="The yak tool loops on retries.",
                 block_list=False,
             )
-            # Never-empty keeps best spare, never resurrects drop/echo
+            # Never-empty keeps best spare (df=1 singleton), never resurrects drop/echo
             self._write_cam_note(
                 vault,
                 "bug-lonely",
-                ["bug", "tool-zebra"],
+                ["bug", "tool-lemur"],
                 title="Lonely",
                 summary="Single spare tag.",
                 block_list=False,
@@ -2389,22 +2404,22 @@ class TestCamTagsTool(unittest.TestCase):
             self.assertEqual(e_q["to_keywords"], [])
             self.assertEqual(e_q["warnings"], ["missing_from_body: zebra"])
 
-            # arch-family-and-echo: FAMILY_MAX=2 rejects 3rd module-* while shop stays and warns project_echo
+            # arch-family-and-echo: FAMILY_MAX=3 rejects 4th module-* while shop stays and warns project_echo
             e_fam = self._entry(plan, "arch-family-and-echo.md")
             self.assertIsNotNone(e_fam)
-            self.assertEqual(len(e_fam["new"]), 4)
-            self.assertEqual(sum(t.startswith("module-") for t in e_fam["new"]), 2)
+            self.assertEqual(len(e_fam["new"]), 5)
+            self.assertEqual(sum(t.startswith("module-") for t in e_fam["new"]), 3)
             self.assertNotIn("module-gamma", e_fam["new"])
             self.assertIn("shop", e_fam["new"])
             self.assertIn("project_echo: shop", e_fam["warnings"])
-            self.assertTrue(any("more than 2 module- tags" in r for r in e_fam["reasons"]))
+            self.assertTrue(any("more than 3 module- tags" in r for r in e_fam["reasons"]))
 
-            # arch-over-cap: total cap=4 drops 5th tag & warns missing_from_body on demoted entity
+            # arch-over-cap: total cap=6 drops 7th tag & warns missing_from_body on demoted entity
             e_cap = self._entry(plan, "arch-over-cap.md")
             self.assertIsNotNone(e_cap)
-            self.assertEqual(e_cap["new"], ["testing", "caching", "security", "api"])
+            self.assertEqual(e_cap["new"], ["testing", "caching", "security", "api", "cli", "build"])
             self.assertIn("missing_from_body: gamma", e_cap["warnings"])
-            self.assertTrue(any("over the cap of 4" in r for r in e_cap["reasons"]))
+            self.assertTrue(any("over the cap of 6" in r for r in e_cap["reasons"]))
 
             # bug-retry-loop: echoes, bare family, umbrella, drop, kind<min_df dropped; yak already in summary (no warning)
             e_retry = self._entry(plan, "bug-retry-loop.md")
@@ -2422,7 +2437,7 @@ class TestCamTagsTool(unittest.TestCase):
             e_hollow = self._entry(plan, "bug-hollow.md")
             self.assertIsNotNone(e_lonely)
             self.assertIsNotNone(e_hollow)
-            self.assertEqual(e_lonely["new"], ["tool-zebra"])
+            self.assertEqual(e_lonely["new"], ["tool-lemur"])
             self.assertEqual(e_lonely["warnings"], [])
             self.assertEqual(e_hollow["new"], [])
 
@@ -2572,7 +2587,7 @@ class TestCamTagsTool(unittest.TestCase):
             plan_file = root / "plan.json"
             self._run_cli(["plan", str(vault), "-o", str(plan_file)])
             out, _ = self._run_cli(["apply", str(vault), str(plan_file), "--commit"])
-            self.assertIn("committed: tags: prune to 4 per note (1 notes)", out)
+            self.assertIn("committed: tags: prune to 6 per note (1 notes)", out)
 
             log = subprocess.run(
                 [*git, "log", "--format=%s"],
@@ -2584,7 +2599,7 @@ class TestCamTagsTool(unittest.TestCase):
             self.assertEqual(
                 log,
                 [
-                    "tags: prune to 4 per note (1 notes)",
+                    "tags: prune to 6 per note (1 notes)",
                     "vault: checkpoint before tag pruning (1 files)",
                     "init",
                 ],
@@ -2649,13 +2664,32 @@ class TestCamTagsTool(unittest.TestCase):
                 block_list=False,
             )
 
-            # audit
+            # audit (add over-cap note >6 tags so audit exercises 'notes over the cap: 1')
+            self._write_cam_note(
+                vault,
+                "arch-audit-over-cap",
+                ["testing", "caching", "security", "api", "cli", "build", "docs"],
+                title="Audit Over Cap",
+                summary="Exceeds cap of 6.",
+                project="alpha",
+                block_list=False,
+            )
             audit_out, _ = self._run_cli(["audit", str(vault)])
             self.assertIn("vocabulary:", audit_out)
             self.assertIn("type echoes: 2:", audit_out)
             self.assertIn("project echoes (report only): 3:", audit_out)
             self.assertIn("notes over the cap: 1", audit_out)
-            self.assertIn("dec-use-queue.md", audit_out)
+            self.assertIn("arch-audit-over-cap.md", audit_out)
+
+            # Audio decibel text ('0.24 dB', '-24 dBFS') and native 'UI' never false-match database/frontend
+            sug_audio_raw, _ = self._run_cli(
+                ["suggest", str(vault)],
+                stdin_text="# Amp Master Level\n\nMaster gain is 0.24 dB/step at -24 dBFS in desktop UI.\n",
+            )
+            sug_audio = json.loads(sug_audio_raw)
+            suggested_names = {t["tag"] for t in sug_audio["tags"]}
+            self.assertNotIn("database", suggested_names)
+            self.assertNotIn("frontend", suggested_names)
 
             # suggest with >= 2 matched tags via --file -> uncovered is empty
             draft_hit = root / "draft-hit.md"

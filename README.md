@@ -384,14 +384,15 @@ updated: 2026-12-20
 ### Tag Hygiene (`~/.cam/tags.json` & `scripts/cam_tags.py`)
 `init_cam.py` seeds `~/.cam/tags.json` from `templates/tags.json` only when
 missing (never overwriting a user's vocabulary). By default, notes carry at
-most **4** lowercase kebab-case tags (**max 2 per family**), drawn from bare
-area tags or `<family>-<name>` members (`tool-`, `service-`, `module-`, `app-`,
-`coding-`, `skill-`, `pitfall-`, `method-`, `idea-`, `practise-`,
-`constraint-`, `rule-`, `git-`), without repeating note prefixes (`arch-`/`dec-`/
-`con-`/`bug-`/`dom-`), bare family words, or provenance. `cam_save` normalizes
-and caps tags with non-fatal warnings, `validate_cam.py` emits tag warnings by
-default (`--strict-tags` to fail), and `cam_recall.py` indexes family tags by
-their name part (`tool-git` → `git`) while keeping `--tags` filtering exact.
+most **6** content-grounded lowercase kebab-case tags (**max 3 per family**,
+`family_min_df: 2`), drawn from bare area tags or `<family>-<name>` members
+(`tool-`, `service-`, `module-`, `app-`, `coding-`, `skill-`, `pitfall-`,
+`method-`, `idea-`, `practise-`, `constraint-`, `rule-`, `git-`), without
+repeating note prefixes (`arch-`/`dec-`/`con-`/`bug-`/`dom-`), bare family
+words, or provenance. `cam_save` normalizes and caps tags with non-fatal
+warnings, `validate_cam.py` emits tag warnings by default (`--strict-tags` to
+fail), and `cam_recall.py` indexes family tags by their name part (`tool-git`
+→ `git`) while keeping `--tags` filtering exact.
 
 To clean existing vaults or discover new tag contexts, use the zero-dependency
 `scripts/cam_tags.py` CLI (Python 3.10+, or `scripts/cam_tags.sh`). Unlike
