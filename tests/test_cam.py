@@ -555,6 +555,90 @@ class TestInitAndValidateVault(unittest.TestCase):
             self.assertIn("must be strictly < 60", joined)
             self.assertIn("missing required section '## Active Goal'", joined)
 
+    def test_validator_tag_hygiene_warnings_by_default_and_strict_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / ".cam"
+            init_cam.init_vault(vault, git_init=False)
+
+            # Hand-crafted note with over-cap, type echo, bare family word, unknown tag, and >2 in family
+            note = vault / "dec-tag-audit.md"
+            note.write_text(
+                "---\n"
+                "id: dec-tag-audit\n"
+                "project: global\n"
+                "tags: [decision, pitfall, mystery-tag, tool-git, tool-uv, tool-pytest]\n"
+                "links: []\n"
+                "source_files: []\n"
+                "updated: 2026-12-21\n"
+                "---\n\n"
+                "# Tag Audit Test\n\n"
+                "- Exercises tag hygiene warning checks.\n",
+                encoding="utf-8",
+            )
+            idx = vault / "INDEX.md"
+            idx.write_text(
+                idx.read_text(encoding="utf-8") + "\n- [[dec-tag-audit]] — Tag audit test [testing]\n",
+                encoding="utf-8",
+            )
+
+            # Hard invariants still pass (backward compatible with existing vaults!)
+            self.assertEqual(validate_cam.validate_vault(vault), [])
+
+            warnings = validate_cam.collect_tag_warnings(vault)
+            joined = "\n".join(warnings)
+            self.assertIn("exceeds cap of 4", joined)
+            self.assertIn("echoes note prefix 'dec-'", joined)
+            self.assertIn("bare family tag 'pitfall'", joined)
+            self.assertIn("unknown tag 'mystery-tag'", joined)
+            self.assertIn("3 tags in family 'tool-' (max 2)", joined)
+
+            # Default CLI exits 0 while printing warnings to stderr
+            proc_default = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "validate_cam.py"), "--vault", str(vault)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(proc_default.returncode, 0)
+            self.assertIn("warning:", proc_default.stderr)
+            self.assertIn("OK (with", proc_default.stdout)
+
+            # --strict-tags exits 1 on tag warnings
+            proc_strict = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "validate_cam.py"),
+                    "--vault",
+                    str(vault),
+                    "--strict-tags",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            self.assertEqual(proc_strict.returncode, 1)
+
+            # Clean note using valid vocabulary + custom domain family emits zero warnings
+            vocab = json.loads((vault / "tags.json").read_text(encoding="utf-8"))
+            vocab["families"]["imaging"] = "Medical imaging modality or step"
+            (vault / "tags.json").write_text(json.dumps(vocab, indent=2) + "\n", encoding="utf-8")
+            note.write_text(
+                "---\n"
+                "id: dec-tag-audit\n"
+                "project: global\n"
+                "tags: [tool-pytest, practise-tdd, imaging-ct, testing]\n"
+                "links: []\n"
+                "source_files: []\n"
+                "updated: 2026-12-21\n"
+                "---\n\n"
+                "# Tag Audit Test\n\n"
+                "- Clean tags.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_cam.collect_tag_warnings(vault), [])
+
 
 class TestRecallAndQmdHybridFusion(unittest.TestCase):
     def test_cross_project_bm25_project_boost_and_one_hop_links(self) -> None:
